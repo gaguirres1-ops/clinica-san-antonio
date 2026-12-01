@@ -12,9 +12,6 @@ import {
 } from './core/navigation.js';
 import {
   ROLES,
-  esCitaActiva,
-  esCitaFutura,
-  listarCitas,
   listarCitasPorAtender,
   marcarNotificacionLeida,
   marcarNotificacionesLeidas,
@@ -30,6 +27,8 @@ import reprogramarCita from './modules/reprogramarCita.js';
 import diagnostico from './modules/diagnostico.js';
 import gestionarAgenda from './modules/gestionarAgenda.js';
 import citasExistentes from './modules/citasExistentes.js';
+import misCitas from './modules/misCitas.js';
+import pagarCita from './modules/pagarCita.js';
 import reasignarMedico from './modules/reasignarMedico.js';
 
 const SECCIONES_DEL_MENU = ['General', 'Citas', 'Atención médica', 'Gestión'];
@@ -104,9 +103,6 @@ function cambiarRol(rol) {
 
 function buscarCitaParaDetalle() {
   const usuarioId = sesion.usuarios[sesion.rol];
-  if (sesion.rol === 'paciente') {
-    return listarCitas((cita) => cita.pacienteId === usuarioId && esCitaActiva(cita) && esCitaFutura(cita))[0] ?? null;
-  }
   if (sesion.rol === 'medico') return listarCitasPorAtender(usuarioId)[0] ?? null;
   return null;
 }
@@ -261,7 +257,7 @@ function registrarEventosDelShell() {
 }
 
 function iniciarAplicacion() {
-  registrarRutas([inicio, reservarCita, reprogramarCita, diagnostico, gestionarAgenda, citasExistentes, reasignarMedico, detalleCita]);
+  registrarRutas([inicio, reservarCita, reprogramarCita, diagnostico, gestionarAgenda, citasExistentes, reasignarMedico, misCitas, pagarCita, detalleCita]);
   registrarEventosDelShell();
   storage.suscribir(() => {
     renderizarUsuario();
