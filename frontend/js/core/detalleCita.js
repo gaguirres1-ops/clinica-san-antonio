@@ -186,7 +186,7 @@ function renderizarAvisoDeCancelacion(cita) {
   return renderizarAviso({ tipo: 'peligro', titulo: 'Cita cancelada', mensaje: `El horario fue liberado.${estadosDePago[cita.pago?.estado] ?? ''}` });
 }
 
-async function solicitarCancelacion(citaId, { rol, usuario }) {
+export async function solicitarCancelacion(citaId, { rol, usuario }) {
   const { cita, valida } = c_validarCancelacion(citaId);
   if (!valida) {
     mostrarToast('La cita ya no puede cancelarse.', 'error');
@@ -214,7 +214,46 @@ async function solicitarCancelacion(citaId, { rol, usuario }) {
   }
 }
 
+function renderizarFicha(cita) {
+  return `
+        <section class="ficha">
+          <header class="ficha__cabecera">
+            <div>
+              <span>Código de cita</span>
+              <b>${escaparHtml(cita.id)}</b>
+            </div>
+            ${insigniaEstado(cita.estado)}
+          </header>
+          <div class="ficha__medico">
+            ${renderizarAvatarMedico(cita.medico, 'grande')}
+            <div>
+              <p class="ficha__especialidad">${escaparHtml(cita.medico?.especialidad?.nombre ?? '')}</p>
+              <h2>${escaparHtml(cita.medico?.nombre ?? 'Médico no disponible')}</h2>
+              <p class="ficha__cmp">CMP ${escaparHtml(cita.medico?.cmp ?? '—')}</p>
+            </div>
+          </div>
+          ${renderizarFila('calendario', 'Fecha', escaparHtml(formatearFechaLarga(cita.fecha)))}
+          ${renderizarFila('reloj', 'Hora', escaparHtml(cita.hora))}
+          ${renderizarFila('ubicacion', 'Lugar', escaparHtml(cita.consultorio))}
+          ${renderizarFila('usuario', 'Paciente', `${escaparHtml(cita.paciente?.nombre ?? '')} <small>DNI ${escaparHtml(cita.paciente?.dni ?? '')}</small>`)}
+          ${renderizarFila('documento', 'Motivo', escaparHtml(cita.motivo || 'Sin motivo registrado'))}
+        </section>`;
+}
+
+function renderizarDetallePaciente(cita) {
+  return `
+    ${renderizarEncabezado({
+    titulo: `Cita ${cita.id}`,
+    descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}`,
+    migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }],
+  })}
+    <div class="detalle-cita detalle-cita--solo-ficha">
+      <div class="detalle-cita__principal">${renderizarFicha(cita)}</div>
+    </div>`;
+}
+
 function renderizarDetalle(cita, rol) {
+  if (rol === 'paciente') return renderizarDetallePaciente(cita);
   const avisoPago = cita.estado === ESTADOS_CITA.PENDIENTE_PAGO && cita.pago
     ? renderizarAviso({ tipo: 'alerta', titulo: 'Pago pendiente', mensaje: `Completa el pago antes del ${formatearMomento(cita.pago.fechaLimite)} para confirmar la cita; de lo contrario, el horario será liberado.` })
     : '';

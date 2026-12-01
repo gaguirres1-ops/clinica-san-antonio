@@ -56,12 +56,12 @@ const PASO_MEDICO = 0;
 const PASO_FECHA_Y_HORARIO = 1;
 const PASO_PAGO = 2;
 const PASO_EXITO = 3;
-const METODOS_DE_PAGO = [
+export const METODOS_DE_PAGO = [
   { id: 'tarjeta', etiqueta: 'Tarjeta de crédito / débito', marcas: ['VISA', 'MC'] },
   { id: 'yape', etiqueta: 'Yape', marcas: [] },
   { id: 'plin', etiqueta: 'Plin', marcas: [] },
 ];
-const CAMPOS_POR_METODO = {
+export const CAMPOS_POR_METODO = {
   tarjeta: [
     { campo: 'numero', etiqueta: 'Número de tarjeta', placeholder: '0000 0000 0000 0000', longitud: 23, completo: true },
     { campo: 'titular', etiqueta: 'Nombre del titular', placeholder: 'Como aparece en la tarjeta', teclado: 'text', longitud: 60, completo: true },
@@ -77,7 +77,7 @@ const CAMPOS_POR_METODO = {
     { campo: 'codigo', etiqueta: 'Código de aprobación', placeholder: '6 dígitos', longitud: 6 },
   ],
 };
-const TERMINACION_DE_TARJETA_RECHAZADA = '0002';
+export const TERMINACION_DE_TARJETA_RECHAZADA = '0002';
 const DIAS_DE_LA_SEMANA = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const LIMITE_MOTIVO = 250;
 const MINUTOS_MINIMOS_PARA_PAGAR = 30;
@@ -122,7 +122,7 @@ function calcularFechaLimitePago(fecha, hora) {
   return new Date(limite).toISOString();
 }
 
-function generarTransaccion() {
+export function generarTransaccion() {
   return `TX-${Math.random().toString(16).slice(2, 10).toUpperCase()}`;
 }
 
@@ -370,7 +370,7 @@ function renderizarPasoFechaYHorario(estado, medico) {
     </div>`;
 }
 
-function renderizarCampoPago(definicion, estado) {
+export function renderizarCampoPago(definicion, estado) {
   const { campo, etiqueta, placeholder, longitud, teclado = 'numeric', completo = false } = definicion;
   const error = estado.erroresPago[campo];
   return `
@@ -404,7 +404,7 @@ function renderizarPasoPago(estado) {
   })}`;
 }
 
-function validarPago({ metodoPago, pago }) {
+export function validarPago({ metodoPago, pago }) {
   const errores = {};
   if (metodoPago === 'tarjeta') {
     const numero = (pago.numero ?? '').replace(/\s/g, '');
@@ -424,7 +424,7 @@ function validarPago({ metodoPago, pago }) {
   return errores;
 }
 
-function aplicarMascara(campo, valor) {
+export function aplicarMascara(campo, valor) {
   const digitos = valor.replace(/\D/g, '');
   const mascaras = {
     'pago-numero': () => digitos.slice(0, 19).replace(/(.{4})/g, '$1 ').trim(),

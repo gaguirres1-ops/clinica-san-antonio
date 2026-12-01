@@ -561,6 +561,10 @@
   align-items: start;
 }
 
+.detalle-cita--solo-ficha {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .detalle-cita__principal,
 .detalle-cita__lateral {
   display: grid;
