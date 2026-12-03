@@ -80,13 +80,13 @@
         </div>
         <div class="campo">
           <label class="campo__etiqueta" for="ingresoIdentificador" id="etiquetaIdentificador">Número de documento</label>
-          <input class="entrada" id="ingresoIdentificador" name="identificador" type="text" inputmode="numeric" maxlength="8" autocomplete="username" placeholder="8 dígitos" aria-describedby="errorIdentificador" required>
+          <input class="entrada" id="ingresoIdentificador" name="identificador" type="text" inputmode="numeric" maxlength="8" autocomplete="off" value="" placeholder="Ingresa tu número de documento" aria-describedby="errorIdentificador" required>
           <p class="campo__error" id="errorIdentificador" data-error-de="identificador" hidden></p>
         </div>
         <div class="campo">
           <label class="campo__etiqueta" for="ingresoContrasena">Contraseña</label>
           <div class="campo__contrasena">
-            <input class="entrada" id="ingresoContrasena" name="contrasena" type="password" autocomplete="current-password" placeholder="Tu contraseña" aria-describedby="errorContrasena" required>
+            <input class="entrada" id="ingresoContrasena" name="contrasena" type="password" autocomplete="new-password" value="" placeholder="Ingresa tu contraseña" aria-describedby="errorContrasena" required>
             <button class="campo__ver" type="button" data-accion="mostrar-contrasena" aria-label="Mostrar contraseña" aria-pressed="false"></button>
           </div>
           <p class="campo__error" id="errorContrasena" data-error-de="contrasena" hidden></p>

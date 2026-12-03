@@ -11,9 +11,9 @@ const TEXTOS_POR_MODO = {
 };
 
 const CAMPOS_POR_GRUPO = {
-  paciente: { etiqueta: 'Número de documento', placeholder: '8 dígitos', conTipoDocumento: true },
-  medico: { etiqueta: 'Usuario', placeholder: 'Tu DNI', conTipoDocumento: false },
-  administrador: { etiqueta: 'Usuario', placeholder: 'Tu DNI', conTipoDocumento: false },
+  paciente: { etiqueta: 'Número de documento', placeholder: 'Ingresa tu número de documento', conTipoDocumento: true },
+  medico: { etiqueta: 'Usuario', placeholder: 'Ingresa tu número de documento', conTipoDocumento: false },
+  administrador: { etiqueta: 'Usuario', placeholder: 'Ingresa tu número de documento', conTipoDocumento: false },
 };
 
 const elementos = {
@@ -157,7 +157,7 @@ function alternarVisibilidadContrasena(boton) {
   entrada.type = visible ? 'text' : 'password';
   boton.setAttribute('aria-pressed', String(visible));
   boton.setAttribute('aria-label', visible ? 'Ocultar contraseña' : 'Mostrar contraseña');
-  boton.innerHTML = icono(visible ? 'ojoCerrado' : 'ojo');
+  boton.innerHTML = icono(visible ? 'ojo' : 'ojoCerrado');
 }
 
 function registrarEventos() {
@@ -201,7 +201,7 @@ function registrarEventos() {
 
 function iniciarPantalla() {
   document.querySelectorAll('[data-accion="mostrar-contrasena"]').forEach((boton) => {
-    boton.innerHTML = icono('ojo');
+    boton.innerHTML = icono('ojoCerrado');
   });
   registrarEventos();
   renderizar();
