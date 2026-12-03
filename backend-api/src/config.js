@@ -9,10 +9,12 @@ dotenv.config({ path: path.join(carpetaApi, '..', '.env'), quiet: true });
 const ORIGENES_LOCALES = ['http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:3000'];
 const LONGITUD_MINIMA_SECRETO = 32;
 
+// Convierte un texto separado por comas en una lista.
 function leerLista(valor) {
   return String(valor ?? '').split(',').map((elemento) => elemento.trim()).filter(Boolean);
 }
 
+// Lee y valida las variables de entorno.
 export function leerConfiguracion(entorno = process.env) {
   const faltantes = [];
   const databaseUrl = entorno.DATABASE_URL?.trim();

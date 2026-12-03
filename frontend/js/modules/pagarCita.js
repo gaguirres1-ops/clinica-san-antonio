@@ -1,7 +1,7 @@
-import * as storage from '../core/storage.js';
-import { ESTADOS_CITA, ESTADOS_PAGO, notificar, obtenerCitaDetallada } from '../core/dominio.js';
-import { ahoraISO, formatearFechaLarga, formatearMomento } from '../core/fechas.js';
+import { codigoCita, tienePagoPendiente } from '../core/dominio.js';
+import { formatearFechaLarga, formatearMomento } from '../core/fechas.js';
 import { construirHash, navegar } from '../core/navigation.js';
+import { obtenerCita, pagarCita } from '../core/servicios.js';
 import {
   escaparHtml,
   formatearMoneda,
@@ -9,7 +9,9 @@ import {
   mostrarToast,
   renderizarAviso,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarVacio,
 } from '../core/ui.js';
 import {
@@ -17,54 +19,13 @@ import {
   METODOS_DE_PAGO,
   TERMINACION_DE_TARJETA_RECHAZADA,
   aplicarMascara,
-  generarTransaccion,
   renderizarCampoPago,
   validarPago,
 } from './reservarCita.js';
 
 const ID_MODULO = 'pagar-cita';
-const DEMORA_DE_CONFIRMACION_MS = 500;
 
-function registrarPago({ citaId, metodoPago }) {
-  return storage.ejecutarTransaccion(() => {
-    const cita = obtenerCitaDetallada(citaId);
-    if (cita?.estado !== ESTADOS_CITA.PENDIENTE_PAGO || !cita.pago) {
-      throw new Error('Esta cita ya no tiene un pago pendiente.');
-    }
-    const etiquetaMetodo = METODOS_DE_PAGO.find((metodo) => metodo.id === metodoPago)?.etiqueta ?? null;
-    const pagadoEn = ahoraISO();
-
-    storage.actualizar('pagos', cita.pago.id, {
-      estado: ESTADOS_PAGO.PAGADO,
-      metodo: etiquetaMetodo,
-      fechaPago: pagadoEn,
-      transaccion: generarTransaccion(),
-    });
-    storage.actualizar('citas', cita.id, {
-      estado: ESTADOS_CITA.CONFIRMADA,
-      eventos: [
-        ...cita.eventos,
-        { fecha: pagadoEn, descripcion: `Pago confirmado con ${etiquetaMetodo}. Estado: Confirmada.`, actor: 'Caja virtual' },
-      ],
-    });
-
-    const cuando = `${formatearFechaLarga(cita.fecha)} a las ${cita.hora}`;
-    notificar({
-      destinatarioRol: 'paciente',
-      destinatarioId: cita.pacienteId,
-      citaId: cita.id,
-      titulo: 'Pago aprobado · Cita confirmada',
-      mensaje: `Tu pago fue aprobado y tu cita con ${cita.medico?.nombre ?? 'el médico'} el ${cuando} quedó confirmada.`,
-    });
-    notificar({
-      destinatarioRol: 'administrador',
-      citaId: cita.id,
-      titulo: 'Pago recibido',
-      mensaje: `${cita.id} · ${cita.paciente?.nombre ?? ''} pagó su cita. Estado: Confirmada.`,
-    });
-  });
-}
-
+// Dibuja el formulario con los métodos de pago.
 function renderizarFormulario(cita, estado) {
   return `
     <section class="panel">
@@ -92,6 +53,7 @@ function renderizarFormulario(cita, estado) {
     </section>`;
 }
 
+// Dibuja el resumen de la cita que se va a pagar.
 function renderizarResumen(cita) {
   return `
     <section class="panel">
@@ -101,7 +63,7 @@ function renderizarResumen(cita) {
         <div><strong>${escaparHtml(cita.medico?.nombre ?? '')}</strong><small>${escaparHtml(cita.medico?.especialidad?.nombre ?? '')}</small></div>
       </div>
       <dl class="lista-datos lista-datos--apilada">
-        <div><dt>Cita</dt><dd>${escaparHtml(cita.id)}</dd></div>
+        <div><dt>Cita</dt><dd>${escaparHtml(codigoCita(cita.id))}</dd></div>
         <div><dt>Fecha</dt><dd>${escaparHtml(formatearFechaLarga(cita.fecha))}, ${escaparHtml(cita.hora)}</dd></div>
         <div><dt>Lugar</dt><dd>${escaparHtml(cita.consultorio)}</dd></div>
         <div><dt>Monto</dt><dd class="lista-datos__monto">${formatearMoneda(cita.pago.monto)}</dd></div>
@@ -110,6 +72,7 @@ function renderizarResumen(cita) {
     </section>`;
 }
 
+// Muestra que la cita no tiene un pago pendiente.
 function renderizarNoDisponible(mensaje) {
   return `
     ${renderizarEncabezado({ titulo: 'Pagar cita', migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }] })}
@@ -129,27 +92,20 @@ export default {
   icono: 'dinero',
   roles: ['paciente'],
   menu: false,
-  montar(contenedor, { params, sesion }) {
-    const pacienteId = sesion.usuarios[sesion.rol];
-    const estado = { metodoPago: 'tarjeta', pago: {}, erroresPago: {}, error: '', procesando: false };
+  montar(contenedor, { params }) {
+    const estado = { metodoPago: 'tarjeta', pago: {}, erroresPago: {}, error: '', procesando: false, cita: null };
     let montado = true;
 
-    function obtenerCitaPagable() {
-      const cita = params.cita ? obtenerCitaDetallada(params.cita) : null;
-      if (!cita || cita.pacienteId !== pacienteId) return { mensaje: 'No encontramos esa cita en tu cuenta.' };
-      if (cita.estado !== ESTADOS_CITA.PENDIENTE_PAGO || !cita.pago) return { mensaje: `La cita ${cita.id} no tiene un pago pendiente.` };
-      return { cita };
-    }
-
+    // Dibuja el formulario de pago o el aviso de que no hay pago pendiente.
     function renderizar() {
-      const { cita, mensaje } = obtenerCitaPagable();
-      if (!cita) {
-        contenedor.innerHTML = renderizarNoDisponible(mensaje);
+      const { cita } = estado;
+      if (!tienePagoPendiente(cita)) {
+        contenedor.innerHTML = renderizarNoDisponible(`La cita ${codigoCita(cita.id)} no tiene un pago pendiente.`);
         return;
       }
       contenedor.innerHTML = `
         ${renderizarEncabezado({
-    titulo: `Pagar cita ${cita.id}`,
+    titulo: `Pagar cita ${codigoCita(cita.id)}`,
     descripcion: 'Elige un método de pago para confirmar tu cita.',
     migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }],
   })}
@@ -159,9 +115,10 @@ export default {
         </div>`;
     }
 
-    function pagar() {
-      const { cita } = obtenerCitaPagable();
-      if (!cita || estado.procesando) return;
+    // Valida el formulario y envía el pago a POST /citas/:id/pago.
+    async function pagar() {
+      const { cita } = estado;
+      if (!tienePagoPendiente(cita) || estado.procesando) return;
       estado.erroresPago = validarPago(estado);
       const [primerCampo] = Object.keys(estado.erroresPago);
       const numero = (estado.pago.numero ?? '').replace(/\s/g, '');
@@ -175,19 +132,17 @@ export default {
       }
       estado.procesando = true;
       renderizar();
-      setTimeout(() => {
+      try {
+        await pagarCita(cita.id, estado.metodoPago);
+        mostrarToast(`Pago aprobado. Cita ${codigoCita(cita.id)} confirmada.`);
+        navegar('mis-citas');
+      } catch (error) {
         if (!montado) return;
-        try {
-          registrarPago({ citaId: cita.id, metodoPago: estado.metodoPago });
-          mostrarToast(`Pago aprobado. Cita ${cita.id} confirmada.`);
-          navegar('mis-citas');
-        } catch (error) {
-          estado.procesando = false;
-          estado.error = error.message;
-          renderizar();
-          mostrarToast(error.message, 'error');
-        }
-      }, DEMORA_DE_CONFIRMACION_MS);
+        estado.procesando = false;
+        estado.error = error.message;
+        renderizar();
+        mostrarToast(error.message, 'error');
+      }
     }
 
     contenedor.addEventListener('click', (evento) => {
@@ -208,14 +163,22 @@ export default {
       estado.pago[campo.replace('pago-', '')] = valor;
     });
 
-    renderizar();
-    const cancelarSuscripcion = storage.suscribir(({ origen } = {}) => {
-      if (origen === 'local' || estado.procesando) return;
-      renderizar();
-    });
+    contenedor.innerHTML = renderizarCargando('Cargando la cita…');
+    obtenerCita(params.cita)
+      .then((cita) => {
+        if (!montado) return;
+        estado.cita = cita;
+        renderizar();
+      })
+      .catch((error) => {
+        if (!montado) return;
+        contenedor.innerHTML = error.estado === 404 || error.estado === 403
+          ? renderizarNoDisponible('No encontramos esa cita en tu cuenta.')
+          : renderizarErrorDeCarga(error);
+      });
+
     return () => {
       montado = false;
-      cancelarSuscripcion?.();
     };
   },
 };

@@ -5,10 +5,12 @@ import { noAutenticado, sinPermiso } from '../errores.js';
 const ALGORITMO = 'HS256';
 export const DURACION_TOKEN = '8h';
 
+// Firma el token JWT de un usuario.
 export function firmarToken({ id, rol }, secreto) {
   return jwt.sign({ rol }, secreto, { subject: String(id), expiresIn: DURACION_TOKEN, algorithm: ALGORITMO });
 }
 
+// Crea el middleware que valida el token y la cuenta activa.
 export function crearAutenticacion(secreto) {
   return async function autenticar(req, _res, siguiente) {
     try {
@@ -36,6 +38,7 @@ export function crearAutenticacion(secreto) {
   };
 }
 
+// Crea un middleware que solo deja pasar a ciertos roles.
 export function exigirRol(...roles) {
   return function verificarRol(req, _res, siguiente) {
     if (!roles.includes(req.usuario?.rol)) return siguiente(sinPermiso());

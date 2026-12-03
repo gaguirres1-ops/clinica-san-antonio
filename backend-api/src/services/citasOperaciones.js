@@ -20,6 +20,7 @@ const INTENTOS_CODIGO_TRANSACCION = 5;
 
 const SQL_INICIO_UTC = "((h.fecha + h.hora_inicio) at time zone 'America/Lima')";
 
+// Convierte tarjeta, yape o plin en su etiqueta.
 function resolverMetodoDePago(valor, { opcional = false } = {}) {
   if (valor === undefined || valor === null || valor === '') {
     if (opcional) return null;
@@ -30,6 +31,7 @@ function resolverMetodoDePago(valor, { opcional = false } = {}) {
   throw errorDeValidacion('El método de pago no es válido.', 'metodoPago');
 }
 
+// Genera un código de transacción único.
 async function generarCodigoDeTransaccion(cliente) {
   for (let intento = 0; intento < INTENTOS_CODIGO_TRANSACCION; intento += 1) {
     const candidato = `TX-${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -39,6 +41,7 @@ async function generarCodigoDeTransaccion(cliente) {
   throw new ErrorDeDominio('No se pudo generar el código de transacción. Inténtalo nuevamente.', 'transaccion-no-generada');
 }
 
+// Agrega un evento a la línea de tiempo de la cita.
 async function registrarEvento(cliente, citaId, descripcion, actor) {
   await cliente.query(
     'insert into cita_evento (id_cita, descripcion, actor) values ($1, $2, $3)',
@@ -46,6 +49,7 @@ async function registrarEvento(cliente, citaId, descripcion, actor) {
   );
 }
 
+// Obtiene el nombre completo de un usuario.
 async function nombreDeUsuario(cliente, usuarioId) {
   const { rows: [fila] } = await cliente.query(
     `select case when m.id_medico is not null then m.titulo || ' ' else '' end || u.nombres || ' ' || u.apellidos as nombre
@@ -55,6 +59,7 @@ async function nombreDeUsuario(cliente, usuarioId) {
   return fila?.nombre ?? 'Usuario';
 }
 
+// Lee y bloquea la cita (FOR UPDATE) dentro de la transacción.
 async function bloquearCita(cliente, citaId) {
   const { rows: [cita] } = await cliente.query(
     `select c.id_cita, c.id_paciente, c.id_medico, c.id_horario, c.estado, c.reprogramada,
@@ -75,6 +80,7 @@ async function bloquearCita(cliente, citaId) {
   return cita;
 }
 
+// Bloquea los horarios involucrados para evitar dobles reservas.
 async function bloquearHorarios(cliente, ids) {
   const { rows } = await cliente.query(
     `select h.id_horario, h.fecha, h.hora_inicio, to_char(h.hora_inicio, 'HH24:MI') as hora, h.estado,
@@ -88,6 +94,7 @@ async function bloquearHorarios(cliente, ids) {
   return new Map(rows.map((fila) => [fila.id_horario, fila]));
 }
 
+// Obtiene nombre, consultorio y estado de un médico.
 async function datosDeMedico(cliente, medicoId) {
   const { rows: [fila] } = await cliente.query(
     `select m.id_medico, m.titulo || ' ' || u.nombres || ' ' || u.apellidos as nombre, m.consultorio, m.tarifa, u.estado,
@@ -99,6 +106,7 @@ async function datosDeMedico(cliente, medicoId) {
   return fila;
 }
 
+// Obtiene el nombre completo de un paciente.
 async function nombreDePaciente(cliente, pacienteId) {
   const { rows: [fila] } = await cliente.query(
     'select u.nombres || \' \' || u.apellidos as nombre from usuario u where u.id_usuario = $1',
@@ -107,16 +115,19 @@ async function nombreDePaciente(cliente, pacienteId) {
   return fila?.nombre ?? 'Paciente';
 }
 
+// Devuelve la cita detallada dentro de la transacción.
 async function citaDetalladaEnTransaccion(cliente, citaId) {
   return obtenerCitaDetallada(cliente, citaId);
 }
 
+// Exige que el usuario sea el paciente de la cita.
 function exigirPaciente(cita, usuario) {
   if (usuario.rol === 'paciente' && cita.id_paciente !== usuario.id) {
     throw sinPermiso('La cita no pertenece al perfil activo.');
   }
 }
 
+// Reserva una cita (con o sin pago) y notifica.
 export async function reservarCita(usuario, cuerpo) {
   v.exigirObjeto(cuerpo);
   const horarioId = v.entero(cuerpo.horarioId, { campo: 'horarioId', etiqueta: 'El horario' });
@@ -206,6 +217,7 @@ export async function reservarCita(usuario, cuerpo) {
   return obtenerCitaDetallada(EJECUTOR_POOL, citaId);
 }
 
+// Registra el pago de una cita pendiente y la confirma.
 export async function pagarCita(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const metodo = resolverMetodoDePago(cuerpo.metodoPago);
@@ -250,6 +262,7 @@ export async function pagarCita(usuario, citaId, cuerpo) {
   });
 }
 
+// Cancela la cita, libera el horario y genera reembolso si corresponde.
 export async function cancelarCita(usuario, citaId, cuerpo = {}) {
   v.exigirObjeto(cuerpo);
   const motivo = v.texto(cuerpo.motivo, { campo: 'motivo', etiqueta: 'El motivo', maximo: 120, opcional: true });
@@ -316,6 +329,7 @@ export async function cancelarCita(usuario, citaId, cuerpo = {}) {
   });
 }
 
+// Indica si dos médicos comparten especialidad.
 async function comparteEspecialidad(cliente, medicoA, medicoB) {
   const { rows } = await cliente.query(
     `select 1 from medico_especialidad a join medico_especialidad b on b.id_especialidad = a.id_especialidad
@@ -325,6 +339,7 @@ async function comparteEspecialidad(cliente, medicoA, medicoB) {
   return rows.length > 0;
 }
 
+// Mueve la cita a otro horario (una sola vez).
 export async function reprogramarCita(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const horarioId = v.entero(cuerpo.horarioId, { campo: 'horarioId', etiqueta: 'El horario' });
@@ -412,6 +427,7 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
   });
 }
 
+// Cambia el médico de la cita conservando fecha y hora.
 export async function reasignarMedico(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const medicoDestinoId = v.entero(cuerpo.medicoId, { campo: 'medicoId', etiqueta: 'El médico' });
@@ -483,6 +499,7 @@ export async function reasignarMedico(usuario, citaId, cuerpo) {
   });
 }
 
+// Valida y limpia la lista de tratamientos.
 function normalizarTratamientos(valor) {
   if (!Array.isArray(valor) || valor.length > MAXIMO_TRATAMIENTOS) {
     throw errorDeValidacion('Indica al menos un tratamiento (medicamento o recomendación).', 'tratamientos');
@@ -498,6 +515,7 @@ function normalizarTratamientos(valor) {
   return filas;
 }
 
+// Guarda el diagnóstico y marca la cita como Atendida.
 export async function registrarDiagnostico(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const diagnostico = v.texto(cuerpo.diagnostico, { campo: 'diagnostico', etiqueta: 'El diagnóstico', minimo: 3, maximo: 500 });

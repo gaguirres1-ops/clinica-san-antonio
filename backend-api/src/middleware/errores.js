@@ -21,10 +21,12 @@ const POR_CODIGO_POSTGRES = {
   '22P02': { estado: 400, codigo: 'validacion', mensaje: 'Un dato no tiene el formato esperado.' },
 };
 
+// Responde 404 a rutas que no existen.
 export function rutaNoEncontrada(req, _res, siguiente) {
   siguiente(new ErrorHttp(404, 'ruta-inexistente', 'La ruta solicitada no existe.'));
 }
 
+// Traduce errores técnicos a respuestas con código y mensaje.
 function traducir(error) {
   if (error instanceof ErrorHttp) {
     return { estado: error.estado, cuerpo: { codigo: error.codigo, mensaje: error.message, ...error.extra } };
@@ -41,6 +43,7 @@ function traducir(error) {
   return null;
 }
 
+// Crea el manejador final de errores.
 export function crearManejadorDeErrores({ silencioso = false } = {}) {
   return function manejarError(error, req, res, _siguiente) {
     const traducido = traducir(error);
@@ -57,6 +60,7 @@ export function crearManejadorDeErrores({ silencioso = false } = {}) {
   };
 }
 
+// Registra cada solicitud sin datos personales.
 export function registrarSolicitudes(req, res, siguiente) {
   const inicio = process.hrtime.bigint();
   res.on('finish', () => {

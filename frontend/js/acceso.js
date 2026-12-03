@@ -31,10 +31,12 @@ const elementos = {
 
 const estado = { grupo: 'paciente', modo: 'ingreso', enviando: false };
 
+// Lee los campos del formulario como objeto sin espacios sobrantes.
 function leerCampos(formulario) {
   return Object.fromEntries([...new FormData(formulario)].map(([nombre, valor]) => [nombre, String(valor).trim()]));
 }
 
+// Borra los mensajes de error del formulario.
 function limpiarErrores(formulario) {
   formulario.querySelectorAll('[data-error-de]').forEach((error) => {
     error.hidden = true;
@@ -45,6 +47,7 @@ function limpiarErrores(formulario) {
   elementos.aviso.textContent = '';
 }
 
+// Muestra el error junto al campo afectado o en el aviso general.
 function mostrarError(formulario, error) {
   const esErrorConocido = error instanceof ErrorDeAcceso;
   const mensaje = esErrorConocido ? error.message : MENSAJE_ERROR_GENERAL;
@@ -62,16 +65,19 @@ function mostrarError(formulario, error) {
   entrada.focus();
 }
 
+// Muestra u oculta el aviso «Conectando con el servidor».
 function mostrarConexion(visible) {
   elementos.avisoConexion.hidden = !visible;
 }
 
+// Dibuja el enlace para alternar entre ingreso y registro.
 function renderizarAlterno() {
   const { alterno, accionAlterna, modoAlterno } = TEXTOS_POR_MODO[estado.modo];
   elementos.alterno.hidden = estado.grupo !== 'paciente';
   elementos.alterno.innerHTML = `${alterno} <button class="login__enlace" type="button" data-modo="${modoAlterno}">${accionAlterna}</button>`;
 }
 
+// Ajusta etiqueta y placeholder del documento según el tipo de usuario.
 function renderizarIdentificacion() {
   const { etiqueta, placeholder, conTipoDocumento } = CAMPOS_POR_GRUPO[estado.grupo];
   elementos.etiquetaIdentificador.textContent = etiqueta;
@@ -79,6 +85,7 @@ function renderizarIdentificacion() {
   elementos.campoTipoDocumento.hidden = !conTipoDocumento;
 }
 
+// Marca la pestaña activa (Paciente, Médico o Administrador).
 function renderizarTipos() {
   elementos.tipos.querySelectorAll('[data-grupo]').forEach((boton) => {
     const activo = boton.dataset.grupo === estado.grupo;
@@ -88,6 +95,7 @@ function renderizarTipos() {
   elementos.formularioIngreso.setAttribute('aria-labelledby', `tipo-${estado.grupo}`);
 }
 
+// Redibuja la pantalla de acceso según el modo y el tipo elegidos.
 function renderizar() {
   const enRegistro = estado.modo === 'registro';
   elementos.titulo.textContent = TEXTOS_POR_MODO[estado.modo].titulo;
@@ -99,6 +107,7 @@ function renderizar() {
   renderizarAlterno();
 }
 
+// Cambia entre ingreso y registro de paciente.
 function cambiarModo(modo) {
   estado.modo = modo;
   limpiarErrores(elementos.formularioIngreso);
@@ -107,6 +116,7 @@ function cambiarModo(modo) {
   (modo === 'registro' ? document.getElementById('registroDni') : elementos.identificador).focus();
 }
 
+// Cambia la pestaña de tipo de usuario.
 function cambiarGrupo(grupo, { enfocar = false } = {}) {
   estado.grupo = grupo;
   limpiarErrores(elementos.formularioIngreso);
@@ -114,6 +124,7 @@ function cambiarGrupo(grupo, { enfocar = false } = {}) {
   if (enfocar) elementos.tipos.querySelector(`[data-grupo="${grupo}"]`).focus();
 }
 
+// Permite cambiar de pestaña con las flechas del teclado.
 function moverGrupoConTeclado(evento) {
   const grupos = Object.keys(CAMPOS_POR_GRUPO);
   const desplazamientos = { ArrowRight: 1, ArrowLeft: -1 };
@@ -127,6 +138,7 @@ function moverGrupoConTeclado(evento) {
   cambiarGrupo(grupos[siguiente], { enfocar: true });
 }
 
+// Bloquea o libera el botón mientras se envía el formulario.
 function alternarEnvio(formulario, enviando) {
   estado.enviando = enviando;
   const boton = formulario.querySelector('[type="submit"]');
@@ -136,6 +148,7 @@ function alternarEnvio(formulario, enviando) {
   boton.textContent = enviando ? 'Iniciando…' : boton.dataset.textoOriginal;
 }
 
+// Envía el formulario y entra al portal si el servidor acepta.
 async function enviarFormulario(evento, accion) {
   evento.preventDefault();
   if (estado.enviando) return;
@@ -151,6 +164,7 @@ async function enviarFormulario(evento, accion) {
   }
 }
 
+// Muestra u oculta la contraseña y cambia el ícono del ojo.
 function alternarVisibilidadContrasena(boton) {
   const entrada = boton.parentElement.querySelector('.entrada');
   const visible = entrada.type === 'password';
@@ -160,6 +174,7 @@ function alternarVisibilidadContrasena(boton) {
   boton.innerHTML = icono(visible ? 'ojo' : 'ojoCerrado');
 }
 
+// Conecta los eventos de la pantalla de acceso.
 function registrarEventos() {
   elementos.tipos.addEventListener('click', (evento) => {
     const boton = evento.target.closest('[data-grupo]');
@@ -199,6 +214,7 @@ function registrarEventos() {
   });
 }
 
+// Prepara la pantalla de login por primera vez.
 function iniciarPantalla() {
   document.querySelectorAll('[data-accion="mostrar-contrasena"]').forEach((boton) => {
     boton.innerHTML = icono('ojoCerrado');
@@ -207,6 +223,7 @@ function iniciarPantalla() {
   renderizar();
 }
 
+// Si ya hay sesión válida entra al portal; si no, muestra el login.
 async function arrancar() {
   if (!leerToken()) {
     iniciarPantalla();

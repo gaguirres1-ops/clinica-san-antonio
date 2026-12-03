@@ -1,17 +1,7 @@
-import * as storage from '../core/storage.js';
-import {
-  ESTADOS_CITA,
-  ErrorDeDominio,
-  listarCitasPorAtender,
-  normalizarTexto,
-  notificar,
-  obtenerCitaDetallada,
-  obtenerMedico,
-  puedeRegistrarDiagnostico,
-  registrarEventoCita,
-} from '../core/dominio.js';
-import { ahoraISO, desdeISO, formatearFecha, formatearFechaLarga } from '../core/fechas.js';
+import { ESTADOS_CITA, normalizarTexto, puedeRegistrarDiagnostico } from '../core/dominio.js';
+import { desdeISO, formatearFecha, formatearFechaLarga } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
+import { listarCitasPorAtender, listarHistorialDePaciente, obtenerCita, registrarDiagnostico } from '../core/servicios.js';
 import {
   confirmarAccion,
   escaparHtml,
@@ -20,8 +10,10 @@ import {
   mostrarToast,
   renderizarAviso,
   renderizarAvatar,
+  renderizarCargando,
   renderizarCodigoCie10,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarListaCitas,
   renderizarStepper,
   renderizarVacio,
@@ -33,23 +25,26 @@ const PASOS = ['Identificar cita', 'Diagnóstico', 'Confirmación'];
 const PASO_SELECCION = 0;
 const PASO_REGISTRO = 1;
 const PASO_CONFIRMACION = 2;
-const LIMITE_HISTORIAL = 5;
 const LIMITE_SUGERENCIAS = 8;
 const MINIMO_CARACTERES_BUSQUEDA = 2;
 const MINIMO_CARACTERES_DIAGNOSTICO = 3;
 
+// Crea una fila de tratamiento vacía.
 function crearTratamientoVacio() {
   return { tratamiento: '', indicaciones: '' };
 }
 
+// Crea el borrador vacío del diagnóstico.
 function crearBorradorInicial() {
   return { diagnostico: '', codigoCie10: '', tratamientos: [crearTratamientoVacio()], observaciones: '' };
 }
 
+// Indica si la cita es del médico y ya puede recibir su diagnóstico.
 function esCitaAtendible(cita, medicoId) {
   return Boolean(cita) && cita.medicoId === medicoId && puedeRegistrarDiagnostico(cita);
 }
 
+// Calcula la edad en años a partir de la fecha de nacimiento.
 function calcularEdad(fechaNacimiento) {
   const nacimiento = desdeISO(fechaNacimiento);
   const hoy = new Date();
@@ -58,13 +53,7 @@ function calcularEdad(fechaNacimiento) {
   return hoy.getFullYear() - nacimiento.getFullYear() - (cumplioAnio ? 0 : 1);
 }
 
-function listarHistorialPrevio(pacienteId) {
-  return storage
-    .filtrar('historialClinico', (registro) => registro.pacienteId === pacienteId)
-    .sort((a, b) => b.fecha.localeCompare(a.fecha))
-    .slice(0, LIMITE_HISTORIAL);
-}
-
+// Busca diagnósticos CIE-10 que coincidan con el texto.
 function buscarSugerencias(texto) {
   const consulta = normalizarTexto(texto);
   if (consulta.length < MINIMO_CARACTERES_BUSQUEDA) return [];
@@ -77,10 +66,12 @@ function buscarSugerencias(texto) {
     .map(({ entrada }) => entrada);
 }
 
+// Devuelve las filas de tratamiento con contenido.
 function obtenerTratamientosValidos(borrador) {
   return borrador.tratamientos.filter((fila) => fila.tratamiento || fila.indicaciones);
 }
 
+// Valida el diagnóstico y devuelve los errores por campo.
 function validarBorrador(borrador) {
   const errores = {};
   if (borrador.diagnostico.length < MINIMO_CARACTERES_DIAGNOSTICO) {
@@ -95,47 +86,9 @@ function validarBorrador(borrador) {
   return errores;
 }
 
-function registrarAtencion({ citaId, medicoId, borrador }) {
-  return storage.ejecutarTransaccion(() => {
-    const cita = obtenerCitaDetallada(citaId);
-    if (!esCitaAtendible(cita, medicoId)) {
-      throw new ErrorDeDominio('La cita ya no está disponible para registrar un diagnóstico.', 'cita-no-atendible');
-    }
-    const medico = obtenerMedico(medicoId);
-    const tratamientos = obtenerTratamientosValidos(borrador);
-    const indicaciones = tratamientos
-      .filter((fila) => fila.indicaciones)
-      .map((fila) => `${fila.tratamiento}: ${fila.indicaciones}`)
-      .join('. ');
-
-    const registro = storage.insertar('historialClinico', {
-      pacienteId: cita.pacienteId,
-      medicoId,
-      citaId,
-      fecha: cita.fecha,
-      diagnostico: borrador.diagnostico,
-      codigoCie10: borrador.codigoCie10,
-      tratamientos,
-      tratamiento: tratamientos.map((fila) => fila.tratamiento).join('; '),
-      indicaciones: indicaciones || 'Sin indicaciones adicionales.',
-      observaciones: borrador.observaciones || 'Sin observaciones.',
-      registradoEn: ahoraISO(),
-    });
-    storage.actualizar('citas', citaId, { estado: ESTADOS_CITA.ATENDIDA });
-    registrarEventoCita(citaId, 'Atención registrada con diagnóstico.', medico.nombre);
-    notificar({
-      destinatarioRol: 'paciente',
-      destinatarioId: cita.pacienteId,
-      titulo: 'Diagnóstico disponible',
-      mensaje: `${medico.nombre} registró el diagnóstico de tu atención.`,
-      citaId,
-    });
-    return { registro, cita };
-  });
-}
-
-function renderizarPasoSeleccion(estado, medicoId) {
-  const citas = listarCitasPorAtender(medicoId);
+// Dibuja la lista de citas por atender.
+function renderizarPasoSeleccion(estado) {
+  const { citas } = estado;
   const aviso = estado.avisoSeleccion ? renderizarAviso({ tipo: 'alerta', mensaje: estado.avisoSeleccion }) : '';
   if (!citas.length) {
     return `<section class="panel">${aviso}${renderizarVacio({ iconoVacio: 'diagnostico', titulo: 'No tienes citas por atender' })}</section>`;
@@ -148,8 +101,8 @@ function renderizarPasoSeleccion(estado, medicoId) {
     </section>`;
 }
 
-function renderizarHistorial(pacienteId) {
-  const registros = listarHistorialPrevio(pacienteId);
+// Dibuja los diagnósticos previos del paciente.
+function renderizarHistorial(registros) {
   if (!registros.length) return '<p class="diagnostico__sin-historial">Sin diagnósticos previos registrados.</p>';
   return `
     <ul class="diagnostico__historial">
@@ -161,6 +114,7 @@ function renderizarHistorial(pacienteId) {
     </ul>`;
 }
 
+// Dibuja las sugerencias CIE-10.
 function renderizarSugerencias(sugerencias, indiceActivo) {
   return sugerencias.map((entrada, indice) => `
     <li class="autocompletar__opcion${indice === indiceActivo ? ' autocompletar__opcion--activa' : ''}" id="sugerencia-${indice}" role="option" data-indice="${indice}" aria-selected="${indice === indiceActivo}">
@@ -168,6 +122,7 @@ function renderizarSugerencias(sugerencias, indiceActivo) {
     </li>`).join('');
 }
 
+// Dibuja el campo de diagnóstico con autocompletado.
 function renderizarCampoDiagnostico(borrador, errores) {
   return `
     <div class="campo">
@@ -184,6 +139,7 @@ function renderizarCampoDiagnostico(borrador, errores) {
     </div>`;
 }
 
+// Dibuja una fila de tratamiento e indicaciones.
 function renderizarFilaTratamiento(fila, indice, total) {
   return `
     <div class="tratamientos__fila" data-fila-tratamiento>
@@ -193,6 +149,7 @@ function renderizarFilaTratamiento(fila, indice, total) {
     </div>`;
 }
 
+// Dibuja el bloque de tratamientos.
 function renderizarTratamientos(borrador, errores) {
   return `
     <fieldset class="tratamientos">
@@ -204,8 +161,9 @@ function renderizarTratamientos(borrador, errores) {
     </fieldset>`;
 }
 
+// Dibuja el formulario del diagnóstico y los datos del paciente.
 function renderizarPasoRegistro(estado) {
-  const cita = obtenerCitaDetallada(estado.citaId);
+  const { cita } = estado;
   const { paciente } = cita;
   const { borrador, errores } = estado;
   return `
@@ -245,12 +203,13 @@ function renderizarPasoRegistro(estado) {
         </section>
         <section class="panel">
           <h2 class="panel__titulo">Historial clínico previo</h2>
-          ${renderizarHistorial(paciente.id)}
+          ${renderizarHistorial(estado.historial)}
         </section>
       </aside>
     </div>`;
 }
 
+// Dibuja el resumen que se confirma antes de guardar.
 function renderizarResumenDelRegistro(borrador) {
   const filas = obtenerTratamientosValidos(borrador);
   return `
@@ -265,6 +224,7 @@ function renderizarResumenDelRegistro(borrador) {
     </dl>`;
 }
 
+// Dibuja la confirmación del diagnóstico registrado.
 function renderizarPasoConfirmacion({ resultado }) {
   const { registro, cita } = resultado;
   return `
@@ -292,21 +252,22 @@ export default {
   seccion: 'Atención médica',
   menu: false,
   montar(contenedor, { usuario, params, navegar }) {
-    const citaSolicitada = params.cita ? obtenerCitaDetallada(params.cita) : null;
-    const citaValida = esCitaAtendible(citaSolicitada, usuario.id);
+    let montado = true;
     const estado = {
-      paso: citaValida ? PASO_REGISTRO : PASO_SELECCION,
-      citaId: citaValida ? params.cita : null,
+      paso: PASO_SELECCION,
+      citas: [],
+      cita: null,
+      historial: [],
       borrador: crearBorradorInicial(),
       errores: {},
       resultado: null,
-      avisoSeleccion: params.cita && !citaValida ? 'La cita elegida no está disponible para registrar un diagnóstico.' : '',
+      avisoSeleccion: '',
     };
     const autocompletado = { sugerencias: [], activa: -1 };
 
     function renderizar() {
       const contenidoPorPaso = {
-        [PASO_SELECCION]: () => renderizarPasoSeleccion(estado, usuario.id),
+        [PASO_SELECCION]: () => renderizarPasoSeleccion(estado),
         [PASO_REGISTRO]: () => renderizarPasoRegistro(estado),
         [PASO_CONFIRMACION]: () => renderizarPasoConfirmacion(estado),
       };
@@ -381,7 +342,8 @@ export default {
       contenedor.querySelectorAll(enfocar)[Math.max(0, estado.borrador.tratamientos.length - 1)]?.focus();
     }
 
-    async function registrarDiagnostico() {
+    // Valida el formulario, pide confirmación y envía POST /citas/:id/diagnostico.
+    async function enviarDiagnostico() {
       estado.borrador = leerBorrador();
       estado.errores = validarBorrador(estado.borrador);
       const [primerError] = Object.keys(estado.errores);
@@ -401,13 +363,13 @@ export default {
       if (!confirmado) return;
 
       try {
-        estado.resultado = registrarAtencion({ citaId: estado.citaId, medicoId: usuario.id, borrador: estado.borrador });
+        const cita = await registrarDiagnostico(estado.cita.id, estado.borrador);
+        estado.resultado = { registro: cita.diagnostico, cita };
         estado.paso = PASO_CONFIRMACION;
         renderizar();
         contenedor.querySelector('[data-titulo-paso]')?.focus();
         mostrarToast('Diagnóstico registrado correctamente.');
       } catch (error) {
-        if (!(error instanceof ErrorDeDominio)) throw error;
         mostrarToast(error.message, 'error');
         navegar(ID_MODULO);
       }
@@ -454,12 +416,43 @@ export default {
 
     contenedor.addEventListener('submit', (evento) => {
       evento.preventDefault();
-      registrarDiagnostico();
+      enviarDiagnostico();
     });
 
-    renderizar();
-    return storage.suscribir(() => {
-      if (estado.paso === PASO_SELECCION) renderizar();
-    });
+    // Carga la lista de citas por atender para elegir una.
+    async function cargarSeleccion(aviso = '') {
+      contenedor.innerHTML = renderizarCargando('Cargando citas por atender…');
+      try {
+        const citas = await listarCitasPorAtender();
+        Object.assign(estado, { paso: PASO_SELECCION, citas, cita: null, avisoSeleccion: aviso });
+        if (montado) renderizar();
+      } catch (error) {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      }
+    }
+
+    // Carga la cita elegida con el historial previo del paciente.
+    async function cargarRegistro(citaId) {
+      contenedor.innerHTML = renderizarCargando('Cargando la cita…');
+      try {
+        const cita = await obtenerCita(citaId);
+        if (!esCitaAtendible(cita, usuario.id)) {
+          cargarSeleccion('La cita elegida no está disponible para registrar un diagnóstico.');
+          return;
+        }
+        const historial = (await listarHistorialDePaciente(cita.pacienteId)).filter((registro) => registro.citaId !== cita.id);
+        Object.assign(estado, { paso: PASO_REGISTRO, cita, historial });
+        if (montado) renderizar();
+      } catch (error) {
+        cargarSeleccion(error.message);
+      }
+    }
+
+    if (params.cita) cargarRegistro(params.cita);
+    else cargarSeleccion();
+
+    return () => {
+      montado = false;
+    };
   },
 };

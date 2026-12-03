@@ -6,6 +6,7 @@ let obtenerContexto = () => ({});
 let rutaPorDefecto = 'inicio';
 let desmontarVistaActual = null;
 
+// Registra los módulos como rutas con sus roles permitidos.
 export function registrarRutas(definiciones) {
   definiciones.forEach((definicion) => {
     if (!definicion?.id || typeof definicion.montar !== 'function') {
@@ -16,6 +17,7 @@ export function registrarRutas(definiciones) {
   });
 }
 
+// Arma el hash de una ruta con sus parámetros.
 export function construirHash(id, params = {}) {
   const consulta = new URLSearchParams(
     Object.entries(params).filter(([, valor]) => valor !== undefined && valor !== null && valor !== ''),
@@ -23,11 +25,13 @@ export function construirHash(id, params = {}) {
   return `#/${id}${consulta ? `?${consulta}` : ''}`;
 }
 
+// Lee la ruta y los parámetros del hash actual.
 export function leerRutaActual() {
   const [ruta, consulta = ''] = location.hash.replace(/^#\/?/, '').split('?');
   return { id: ruta || rutaPorDefecto, params: Object.fromEntries(new URLSearchParams(consulta)) };
 }
 
+// Navega a una ruta (o la recarga si ya está en ella).
 export function navegar(id, params = {}) {
   const destino = construirHash(id, params);
   if (location.hash === destino) {
@@ -37,23 +41,28 @@ export function navegar(id, params = {}) {
   location.hash = destino;
 }
 
+// Indica si un rol puede entrar a una ruta.
 export function puedeAcceder(id, rol) {
   return Boolean(rutas.get(id)?.roles.includes(rol));
 }
 
+// Devuelve la definición de una ruta.
 export function obtenerRuta(id) {
   return rutas.get(id) ?? null;
 }
 
+// Lista las rutas del menú visibles para un rol.
 export function rutasDelMenu(rol) {
   return [...rutas.values()].filter((ruta) => ruta.menu && ruta.roles.includes(rol));
 }
 
+// Registra un oyente que se ejecuta al cambiar de ruta.
 export function alCambiarRuta(oyente) {
   oyentesDeCambio.add(oyente);
   return () => oyentesDeCambio.delete(oyente);
 }
 
+// Muestra un aviso cuando un módulo falla al cargar.
 function renderizarErrorDeMontaje(raiz, ruta, error) {
   console.error(`Error al montar "${ruta.id}":`, error);
   raiz.innerHTML = `
@@ -64,6 +73,7 @@ function renderizarErrorDeMontaje(raiz, ruta, error) {
     </section>`;
 }
 
+// Monta el módulo de la ruta actual en el contenedor.
 export function refrescarVista() {
   const { id, params } = leerRutaActual();
   const contexto = obtenerContexto();
@@ -96,6 +106,7 @@ export function refrescarVista() {
   oyentesDeCambio.forEach((oyente) => oyente(ruta));
 }
 
+// Inicia el enrutador por hash y dibuja la primera vista.
 export function iniciarNavegacion({ contenedor, contexto, rutaInicial = 'inicio' }) {
   contenedorVista = contenedor;
   obtenerContexto = contexto;

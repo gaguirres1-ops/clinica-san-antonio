@@ -15,6 +15,7 @@ import { crearRutasDeNotificaciones } from './routes/notificaciones.js';
 const LIMITE_CUERPO = '100kb';
 const VENTANA_MS = 15 * 60 * 1000;
 
+// Crea un limitador de solicitudes por IP.
 function crearLimitador({ ventanaMs, maximo, codigo, mensaje, omitirExitosas = false }) {
   return rateLimit({
     windowMs: ventanaMs,
@@ -26,6 +27,7 @@ function crearLimitador({ ventanaMs, maximo, codigo, mensaje, omitirExitosas = f
   });
 }
 
+// Arma la aplicación Express con seguridad, CORS y rutas.
 export function crearApp(configuracion, opciones = {}) {
   const {
     limiteLogin = 10,

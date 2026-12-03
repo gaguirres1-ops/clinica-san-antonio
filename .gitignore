@@ -1,6 +1,15 @@
-
+# Documentación y archivos internos de trabajo
+docs/
 CLAUDE.md
 .claude/
+.vscode/
+.playwright-mcp/
+
+# Secretos y dependencias
 .env
 node_modules/
-docs/CREDENCIALES_DEMO.txt
+
+# Registros y compilados
+*.log
+*.class
+out/

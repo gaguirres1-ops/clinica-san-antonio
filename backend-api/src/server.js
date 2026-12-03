@@ -19,6 +19,7 @@ const servidor = app.listen(configuracion.port, '0.0.0.0', () => {
 });
 
 let cerrando = false;
+// Cierra el servidor y la base de datos al recibir SIGTERM.
 async function cerrarOrdenadamente(senal) {
   if (cerrando) return;
   cerrando = true;

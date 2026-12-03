@@ -63,18 +63,22 @@ const DURACION_TOAST_MS = 3800;
 
 const formatoMoneda = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' });
 
+// Devuelve el SVG de un ícono por nombre.
 export function icono(nombre, clase = '') {
   return `<svg class="icono${clase ? ` ${clase}` : ''}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONOS[nombre] ?? ICONOS.info}</svg>`;
 }
 
+// Escapa texto para insertarlo de forma segura en HTML.
 export function escaparHtml(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, (caracter) => MAPA_ESCAPE[caracter]);
 }
 
+// Formatea un monto en soles (S/).
 export function formatearMoneda(monto) {
   return formatoMoneda.format(monto ?? 0);
 }
 
+// Devuelve las iniciales de un nombre.
 export function obtenerIniciales(nombre = '') {
   return nombre
     .replace(/^(Dr|Dra)\.\s+/i, '')
@@ -86,22 +90,27 @@ export function obtenerIniciales(nombre = '') {
     .toUpperCase();
 }
 
+// Dibuja un avatar con iniciales.
 export function renderizarAvatar(nombre, modificador = '') {
   return `<span class="avatar${modificador ? ` avatar--${modificador}` : ''}" aria-hidden="true">${escaparHtml(obtenerIniciales(nombre))}</span>`;
 }
 
+// Dibuja el avatar ilustrado de un médico.
 export function renderizarAvatarMedico(medico, modificador = '') {
   return `<span class="avatar-medico${modificador ? ` avatar-medico--${modificador}` : ''}" aria-hidden="true">${dibujarAvatarMedico(medico?.id)}</span>`;
 }
 
+// Dibuja la etiqueta de un código CIE-10.
 export function renderizarCodigoCie10(codigo) {
   return codigo ? `<span class="codigo">${escaparHtml(codigo)}</span>` : '';
 }
 
+// Dibuja la insignia de color de un estado.
 export function insigniaEstado(estado) {
   return `<span class="insignia insignia--${VARIANTES_POR_ESTADO[estado] ?? 'neutro'}">${escaparHtml(estado)}</span>`;
 }
 
+// Dibuja el encabezado de un módulo con título y migas.
 export function renderizarEncabezado({ titulo, descripcion = '', migas = [], acciones = '', conMigas = true }) {
   const rastro = conMigas
     ? `<nav class="migas" aria-label="Ruta de navegación">
@@ -123,6 +132,7 @@ export function renderizarEncabezado({ titulo, descripcion = '', migas = [], acc
     </header>`;
 }
 
+// Dibuja el indicador de pasos de un asistente.
 export function renderizarStepper(pasos, indiceActual) {
   const elementos = pasos.map((paso, indice) => {
     const estado = indice < indiceActual ? 'completado' : indice === indiceActual ? 'actual' : 'pendiente';
@@ -135,6 +145,7 @@ export function renderizarStepper(pasos, indiceActual) {
   return `<ol class="stepper" aria-label="Progreso del trámite">${elementos.join('')}</ol>`;
 }
 
+// Dibuja un aviso informativo, de alerta, éxito o peligro.
 export function renderizarAviso({ tipo = 'info', titulo = '', mensaje = '', iconoAviso }) {
   const iconoPorTipo = { info: 'info', alerta: 'alerta', peligro: 'alerta', exito: 'check' };
   return `
@@ -144,6 +155,7 @@ export function renderizarAviso({ tipo = 'info', titulo = '', mensaje = '', icon
     </div>`;
 }
 
+// Dibuja el mensaje de «sin resultados».
 export function renderizarVacio({ iconoVacio = 'calendario', titulo, mensaje = '', accion = '' }) {
   return `
     <div class="vacio">
@@ -154,6 +166,24 @@ export function renderizarVacio({ iconoVacio = 'calendario', titulo, mensaje = '
     </div>`;
 }
 
+// Muestra un indicador de carga mientras llegan los datos del servidor.
+export function renderizarCargando(mensaje = 'Cargando…') {
+  return `
+    <div class="cargando" role="status" aria-live="polite">
+      <span class="giro" aria-hidden="true"></span>
+      <span>${escaparHtml(mensaje)}</span>
+    </div>`;
+}
+
+// Muestra un aviso con el mensaje del error al fallar una carga de datos.
+export function renderizarErrorDeCarga(error) {
+  return `
+    <section class="panel">
+      ${renderizarAviso({ tipo: 'peligro', titulo: 'No se pudieron cargar los datos. ', mensaje: error?.message ?? 'Inténtalo nuevamente.' })}
+    </section>`;
+}
+
+// Dibuja el aviso de módulo en construcción.
 export function renderizarEnConstruccion({ casoUso, responsable, alcance }) {
   return `
     <div class="en-construccion">
@@ -181,6 +211,7 @@ const CONTENIDO_FILA_CITA = {
   }),
 };
 
+// Dibuja una fila de la lista de citas.
 export function renderizarFilaCita(cita, { mostrar = 'medico', href, seleccionada = false } = {}) {
   const { dia, mes } = partesDeFecha(cita.fecha);
   const { titulo, detalle } = CONTENIDO_FILA_CITA[mostrar](cita);
@@ -201,6 +232,7 @@ export function renderizarFilaCita(cita, { mostrar = 'medico', href, seleccionad
     </li>`;
 }
 
+// Dibuja una lista de citas.
 export function renderizarListaCitas(citas, { seleccionadaId = null, crearEnlace = null, ...opciones } = {}) {
   const filas = citas.map((cita) => renderizarFilaCita(cita, {
     ...opciones,
@@ -210,11 +242,13 @@ export function renderizarListaCitas(citas, { seleccionadaId = null, crearEnlace
   return `<ul class="lista-citas">${filas.join('')}</ul>`;
 }
 
+// Lista los elementos enfocables de un contenedor (para el modal).
 function obtenerEnfocables(contenedor) {
   return [...contenedor.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
     .filter((elemento) => !elemento.disabled && elemento.offsetParent !== null);
 }
 
+// Abre una ventana modal y devuelve la opción elegida.
 export function abrirModal({ titulo, contenido, acciones = [{ texto: 'Cerrar', valor: null }], tamano = 'normal', alMontar }) {
   return new Promise((resolver) => {
     const elementoPrevio = document.activeElement;
@@ -260,7 +294,7 @@ export function abrirModal({ titulo, contenido, acciones = [{ texto: 'Cerrar', v
       }
     }
 
-    fondo.addEventListener('click', (evento) => {
+    fondo.addEventListener('click', async (evento) => {
       if (evento.target === fondo || evento.target.closest('[data-cerrar-modal]')) {
         cerrar(null);
         return;
@@ -272,7 +306,10 @@ export function abrirModal({ titulo, contenido, acciones = [{ texto: 'Cerrar', v
         cerrar(accion.valor);
         return;
       }
-      const valorValidado = accion.alElegir(modal);
+      if (boton.disabled) return;
+      boton.disabled = true;
+      const valorValidado = await accion.alElegir(modal);
+      boton.disabled = false;
       if (valorValidado !== undefined) cerrar(valorValidado);
     });
 
@@ -284,6 +321,7 @@ export function abrirModal({ titulo, contenido, acciones = [{ texto: 'Cerrar', v
   });
 }
 
+// Pide confirmación al usuario y devuelve true o false.
 export async function confirmarAccion({ titulo, mensaje, detalle = '', textoConfirmar = 'Confirmar', textoCancelar = 'Volver', peligro = false }) {
   const contenido = `
     <div class="confirmacion">
@@ -302,6 +340,7 @@ export async function confirmarAccion({ titulo, mensaje, detalle = '', textoConf
   return respuesta === true;
 }
 
+// Muestra un mensaje breve en pantalla.
 export function mostrarToast(mensaje, tipo = 'exito') {
   const contenedor = document.getElementById('contenedorToast');
   const iconoPorTipo = { exito: 'check', error: 'alerta', info: 'info' };
@@ -316,6 +355,7 @@ export function mostrarToast(mensaje, tipo = 'exito') {
   }, DURACION_TOAST_MS);
 }
 
+// Lleva el foco a un elemento del contenedor.
 export function enfocar(contenedor, selector) {
   contenedor.querySelector(selector)?.focus({ preventScroll: false });
 }

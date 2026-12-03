@@ -41,6 +41,7 @@ const SQL_COLUMNAS = `
          d.id_diagnostico, d.descripcion as diag_descripcion, d.codigo_cie10, d.tratamiento, d.indicaciones,
          d.informacion_clinica, d.fecha_registro as diag_fecha`;
 
+// Convierte el diagnóstico al JSON de la API.
 function serializarDiagnostico(fila) {
   if (!fila.id_diagnostico) return null;
   return {
@@ -58,6 +59,7 @@ function serializarDiagnostico(fila) {
   };
 }
 
+// Convierte el pago al JSON de la API.
 function serializarPago(fila) {
   if (!fila.id_pago) return null;
   return {
@@ -72,6 +74,7 @@ function serializarPago(fila) {
   };
 }
 
+// Convierte una cita con sus datos relacionados al JSON de la API.
 export function serializarCita(fila, eventos = []) {
   const medico = serializarMedico({
     id_medico: fila.id_medico,
@@ -122,6 +125,7 @@ export function serializarCita(fila, eventos = []) {
   };
 }
 
+// Carga los eventos de varias citas.
 async function cargarEventos(ejecutor, idsDeCitas) {
   if (!idsDeCitas.length) return new Map();
   const { rows } = await ejecutor.query(
@@ -138,6 +142,7 @@ async function cargarEventos(ejecutor, idsDeCitas) {
   return porCita;
 }
 
+// Indica si el usuario puede ver esa cita.
 export function puedeVerCita(cita, usuario) {
   if (usuario.rol === 'administrador') return true;
   if (usuario.rol === 'paciente') return cita.pacienteId === usuario.id;
@@ -145,6 +150,7 @@ export function puedeVerCita(cita, usuario) {
   return false;
 }
 
+// Devuelve la cita con paciente, médico, pago, diagnóstico y eventos.
 export async function obtenerCitaDetallada(ejecutor, citaId) {
   const { rows: [fila] } = await ejecutor.query(`${SQL_COLUMNAS} ${SQL_DESDE} where c.id_cita = $1`, [citaId]);
   if (!fila) return null;
@@ -152,6 +158,7 @@ export async function obtenerCitaDetallada(ejecutor, citaId) {
   return serializarCita(fila, eventos.get(citaId) ?? []);
 }
 
+// Devuelve la cita solo si el usuario tiene permiso.
 export async function obtenerCitaVisible(usuario, citaId) {
   const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
   if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
@@ -159,11 +166,13 @@ export async function obtenerCitaVisible(usuario, citaId) {
   return cita;
 }
 
+// Lista la línea de tiempo de una cita.
 export async function listarEventos(usuario, citaId) {
   const cita = await obtenerCitaVisible(usuario, citaId);
   return { datos: cita.eventos };
 }
 
+// Arma el SQL de filtros de GET /citas.
 function construirFiltros(usuario, consulta) {
   const condiciones = [];
   const parametros = [];
@@ -197,6 +206,7 @@ function construirFiltros(usuario, consulta) {
   return { condiciones, parametros };
 }
 
+// Lista las citas del usuario con filtros.
 export async function listarCitas(usuario, consulta) {
   const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 100, limiteMaximo: 200 });
   const { condiciones, parametros } = construirFiltros(usuario, consulta);
@@ -219,6 +229,7 @@ export async function listarCitas(usuario, consulta) {
   };
 }
 
+// Lista médicos de la misma especialidad con el horario libre.
 export async function listarMedicosCompatibles(citaId) {
   const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
   if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
@@ -240,6 +251,7 @@ export async function listarMedicosCompatibles(citaId) {
   return { datos: rows.map((fila) => ({ ...serializarMedico(fila), horarioId: fila.horario_id })) };
 }
 
+// Lista los diagnósticos previos de un paciente.
 export async function listarHistorialDelPaciente(usuario, pacienteId, consulta) {
   if (usuario.rol === 'paciente' && usuario.id !== pacienteId) throw sinPermiso();
   if (usuario.rol === 'medico') {

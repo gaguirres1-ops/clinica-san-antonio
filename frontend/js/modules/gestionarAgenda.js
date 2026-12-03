@@ -1,13 +1,5 @@
-import * as storage from '../core/storage.js';
+import { ESTADOS_HORARIO } from '../core/dominio.js';
 import {
-  ESTADOS_HORARIO,
-  ErrorDeDominio,
-  listarMedicos,
-  notificar,
-  obtenerMedico,
-} from '../core/dominio.js';
-import {
-  aMinutos,
   desdeISO,
   esFuturo,
   formatearDiaCorto,
@@ -16,6 +8,7 @@ import {
   hoyISO,
   sumarDias,
 } from '../core/fechas.js';
+import { agregarHorario, eliminarHorario, listarHorarios, listarMedicos } from '../core/servicios.js';
 import {
   abrirModal,
   confirmarAccion,
@@ -23,7 +16,9 @@ import {
   icono,
   mostrarToast,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarVacio,
 } from '../core/ui.js';
 
@@ -32,6 +27,7 @@ const DIAS_POR_SEMANA = 6;
 const SEMANAS_ADELANTE = 8;
 const HORA_MINIMA = '06:00';
 const HORA_MAXIMA = '22:00';
+const DURACION_POR_DEFECTO_MIN = 30;
 
 const ETIQUETAS_DE_ESTADO = {
   [ESTADOS_HORARIO.DISPONIBLE]: 'Disponible',
@@ -39,77 +35,18 @@ const ETIQUETAS_DE_ESTADO = {
   [ESTADOS_HORARIO.BLOQUEADO]: 'Bloqueado',
 };
 
+// Devuelve el lunes de la semana de una fecha.
 function obtenerLunes(fechaIso) {
   const desplazamiento = (desdeISO(fechaIso).getDay() + 6) % 7;
   return sumarDias(fechaIso, -desplazamiento);
 }
 
-function listarHorariosDeSemana(medicoId, lunes) {
-  const finDeSemana = sumarDias(lunes, DIAS_POR_SEMANA);
-  return storage
-    .filtrar('horarios', (horario) => horario.medicoId === medicoId && horario.fecha >= lunes && horario.fecha < finDeSemana)
-    .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
+// Busca en los horarios cargados el de la fecha y hora seleccionadas.
+function buscarHorario(horarios, seleccion) {
+  return seleccion ? horarios.find((horario) => horario.fecha === seleccion.fecha && horario.hora === seleccion.hora) ?? null : null;
 }
 
-function buscarHorario(medicoId, seleccion) {
-  return seleccion
-    ? storage.buscar('horarios', (horario) => horario.medicoId === medicoId && horario.fecha === seleccion.fecha && horario.hora === seleccion.hora)
-    : null;
-}
-
-function hayCruceDeHorario(medicoId, fecha, hora, duracionMinutos) {
-  const inicio = aMinutos(hora);
-  const fin = inicio + duracionMinutos;
-  return Boolean(storage.buscar('horarios', (horario) => horario.medicoId === medicoId
-    && horario.fecha === fecha
-    && aMinutos(horario.hora) < fin
-    && inicio < aMinutos(horario.hora) + horario.duracionMinutos));
-}
-
-function notificarCambioDeAgenda({ medico, mensaje }) {
-  notificar({ destinatarioRol: 'medico', destinatarioId: medico.id, titulo: 'Agenda actualizada', mensaje });
-}
-
-function agregarHorario({ medicoId, fecha, hora }) {
-  return storage.ejecutarTransaccion(() => {
-    const medico = obtenerMedico(medicoId);
-    const duracion = medico.jornada.duracionMinutos;
-    if (!esFuturo(fecha, hora)) throw new ErrorDeDominio('Elige una fecha y hora posteriores al momento actual.');
-    if (hora < HORA_MINIMA || aMinutos(hora) + duracion > aMinutos(HORA_MAXIMA)) {
-      throw new ErrorDeDominio(`El horario debe estar entre las ${HORA_MINIMA} y las ${HORA_MAXIMA}.`);
-    }
-    if (hayCruceDeHorario(medicoId, fecha, hora, duracion)) {
-      throw new ErrorDeDominio('Ese espacio ya tiene un horario registrado. Elige uno sin registrar.');
-    }
-    const horario = storage.insertar('horarios', {
-      medicoId,
-      fecha,
-      hora,
-      duracionMinutos: duracion,
-      estado: ESTADOS_HORARIO.DISPONIBLE,
-      citaId: null,
-    });
-    notificarCambioDeAgenda({ medico, mensaje: `Se agregó un horario de atención el ${formatearFecha(fecha)} a las ${hora}.` });
-    return horario;
-  });
-}
-
-function eliminarHorario({ horarioId }) {
-  return storage.ejecutarTransaccion(() => {
-    const horario = storage.obtenerPorId('horarios', horarioId);
-    if (!horario || horario.estado !== ESTADOS_HORARIO.DISPONIBLE) {
-      throw new ErrorDeDominio('Solo puedes eliminar horarios disponibles.');
-    }
-    if (!esFuturo(horario.fecha, horario.hora)) throw new ErrorDeDominio('No se pueden eliminar horarios pasados.');
-    storage.eliminar('horarios', horarioId);
-    notificarCambioDeAgenda({
-      medico: obtenerMedico(horario.medicoId),
-      mensaje: `Se eliminó el horario de atención del ${formatearFecha(horario.fecha)} a las ${horario.hora}.`,
-    });
-    return horario;
-  });
-}
-
+// Dibuja la lista de médicos para elegir su agenda.
 function renderizarListaDeMedicos(medicos, medicoId) {
   return `
     <section class="panel" aria-labelledby="tituloMedicos">
@@ -120,7 +57,7 @@ function renderizarListaDeMedicos(medicos, medicoId) {
       <ul class="medicos-agenda">
         ${medicos.map((medico) => `
           <li>
-            <button class="medico-agenda${medico.id === medicoId ? ' medico-agenda--seleccionado' : ''}" type="button" data-accion="seleccionar-medico" data-medico="${escaparHtml(medico.id)}" aria-pressed="${medico.id === medicoId}">
+            <button class="medico-agenda${medico.id === medicoId ? ' medico-agenda--seleccionado' : ''}" type="button" data-accion="seleccionar-medico" data-medico="${medico.id}" aria-pressed="${medico.id === medicoId}">
               ${renderizarAvatarMedico(medico)}
               <span class="medico-agenda__info">
                 <strong>${escaparHtml(medico.nombre)}</strong>
@@ -133,6 +70,7 @@ function renderizarListaDeMedicos(medicos, medicoId) {
     </section>`;
 }
 
+// Dibuja una celda de la agenda semanal.
 function renderizarCelda(fecha, hora, horario, seleccion) {
   const seleccionada = seleccion?.fecha === fecha && seleccion?.hora === hora;
   const etiqueta = horario ? ETIQUETAS_DE_ESTADO[horario.estado] : 'Sin registrar';
@@ -151,6 +89,7 @@ function renderizarCelda(fecha, hora, horario, seleccion) {
     </td>`;
 }
 
+// Dibuja la tabla de horarios de la semana.
 function renderizarTablaSemanal(horarios, lunes, seleccion) {
   const dias = Array.from({ length: DIAS_POR_SEMANA }, (_, indice) => sumarDias(lunes, indice));
   const horas = [...new Set(horarios.map((horario) => horario.hora))].sort();
@@ -175,6 +114,7 @@ function renderizarTablaSemanal(horarios, lunes, seleccion) {
     </div>`;
 }
 
+// Dibuja la leyenda de colores de la agenda.
 function renderizarLeyenda() {
   const elementos = [
     ['disponible', 'Disponible'],
@@ -188,10 +128,11 @@ function renderizarLeyenda() {
     </ul>`;
 }
 
+// Dibuja la agenda semanal del médico elegido.
 function renderizarAgenda(estado) {
-  const medico = obtenerMedico(estado.medicoId);
-  const horarios = listarHorariosDeSemana(medico.id, estado.lunes);
-  const horarioSeleccionado = buscarHorario(medico.id, estado.seleccion);
+  const medico = estado.medicos.find((item) => item.id === estado.medicoId);
+  const { horarios } = estado;
+  const horarioSeleccionado = buscarHorario(horarios, estado.seleccion);
   const lunesActual = obtenerLunes(hoyISO());
   const puedeRetroceder = estado.lunes > lunesActual;
   const puedeAvanzar = estado.lunes < sumarDias(lunesActual, SEMANAS_ADELANTE * 7);
@@ -228,9 +169,10 @@ function renderizarAgenda(estado) {
     </section>`;
 }
 
-function renderizarFormularioHorario(medico, fechaInicial, horaInicial) {
+// Dibuja el formulario para agregar un horario.
+function renderizarFormularioHorario(medico, duracion, fechaInicial, horaInicial) {
   return `
-    <p class="modal__texto">Médico: <strong>${escaparHtml(medico.nombre)}</strong> · bloques de ${medico.jornada.duracionMinutos} minutos.</p>
+    <p class="modal__texto">Médico: <strong>${escaparHtml(medico.nombre)}</strong> · bloques de ${duracion} minutos.</p>
     <div class="campo">
       <label class="campo__etiqueta" for="fechaNuevoHorario">Fecha</label>
       <input class="entrada" id="fechaNuevoHorario" type="date" min="${hoyISO()}" value="${escaparHtml(fechaInicial)}" required autofocus>
@@ -243,6 +185,7 @@ function renderizarFormularioHorario(medico, fechaInicial, horaInicial) {
     <p class="campo__error" id="errorNuevoHorario" role="alert" hidden></p>`;
 }
 
+// Muestra un error dentro del formulario del modal.
 function mostrarErrorDelFormulario(modal, mensaje) {
   const marcador = modal.querySelector('#errorNuevoHorario');
   marcador.textContent = mensaje;
@@ -256,34 +199,46 @@ export default {
   roles: ['administrador'],
   seccion: 'Gestión',
   montar(contenedor, contexto) {
-    const medicos = listarMedicos({ soloActivos: false });
-    const medicoInicial = medicos.find((medico) => medico.id === contexto.params.medico) ?? medicos[0];
-    const estado = {
-      medicoId: medicoInicial?.id ?? null,
-      lunes: obtenerLunes(hoyISO()),
-      seleccion: null,
-    };
+    let montado = true;
+    const estado = { medicos: [], medicoId: null, lunes: obtenerLunes(hoyISO()), seleccion: null, horarios: [] };
 
+    // Dibuja la lista de médicos y la agenda semanal.
     function renderizar() {
       const cuerpo = estado.medicoId
-        ? `<div class="gestion-agenda">${renderizarListaDeMedicos(medicos, estado.medicoId)}${renderizarAgenda(estado)}</div>`
+        ? `<div class="gestion-agenda">${renderizarListaDeMedicos(estado.medicos, estado.medicoId)}${renderizarAgenda(estado)}</div>`
         : `<section class="panel">${renderizarVacio({ iconoVacio: 'estetoscopio', titulo: 'No hay agendas disponibles para gestionar', mensaje: 'No se encontraron médicos registrados.' })}</section>`;
       contenedor.innerHTML = `
         ${renderizarEncabezado({ titulo: 'Gestionar agenda médica', descripcion: 'Consulta los médicos registrados, revisa sus horarios de atención y gestiona la disponibilidad de la agenda médica.' })}
         ${cuerpo}`;
     }
 
+    // Pide al servidor los horarios de la semana del médico seleccionado.
+    async function cargarSemana() {
+      if (!estado.medicoId) {
+        renderizar();
+        return;
+      }
+      try {
+        estado.horarios = await listarHorarios(estado.medicoId, { desde: estado.lunes, hasta: sumarDias(estado.lunes, DIAS_POR_SEMANA - 1) });
+        if (montado) renderizar();
+      } catch (error) {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      }
+    }
+
+    // Abre el formulario y envía POST /horarios al guardar.
     async function solicitarNuevoHorario() {
-      const medico = obtenerMedico(estado.medicoId);
+      const medico = estado.medicos.find((item) => item.id === estado.medicoId);
+      const duracion = estado.horarios[0]?.duracionMinutos ?? DURACION_POR_DEFECTO_MIN;
       const horario = await abrirModal({
         titulo: 'Agregar horario de atención',
-        contenido: renderizarFormularioHorario(medico, estado.seleccion?.fecha ?? sumarDias(hoyISO(), 1), estado.seleccion?.hora ?? '08:00'),
+        contenido: renderizarFormularioHorario(medico, duracion, estado.seleccion?.fecha ?? sumarDias(hoyISO(), 1), estado.seleccion?.hora ?? '08:00'),
         acciones: [
           { texto: 'Cancelar', valor: null },
           {
             texto: 'Guardar horario',
             variante: 'primario',
-            alElegir(modal) {
+            async alElegir(modal) {
               const fecha = modal.querySelector('#fechaNuevoHorario').value;
               const hora = modal.querySelector('#horaNuevoHorario').value;
               if (!fecha || !hora) {
@@ -291,9 +246,8 @@ export default {
                 return undefined;
               }
               try {
-                return agregarHorario({ medicoId: medico.id, fecha, hora });
+                return await agregarHorario({ medicoId: medico.id, fecha, horaInicio: hora });
               } catch (error) {
-                if (!(error instanceof ErrorDeDominio)) throw error;
                 mostrarErrorDelFormulario(modal, error.message);
                 return undefined;
               }
@@ -304,12 +258,13 @@ export default {
       if (!horario) return;
       estado.seleccion = { fecha: horario.fecha, hora: horario.hora };
       estado.lunes = obtenerLunes(horario.fecha);
-      renderizar();
+      await cargarSemana();
       mostrarToast(`Horario agregado correctamente: ${formatearFecha(horario.fecha)} a las ${horario.hora}.`);
     }
 
+    // Pide confirmación y envía DELETE /horarios/:id.
     async function solicitarEliminacion() {
-      const horario = buscarHorario(estado.medicoId, estado.seleccion);
+      const horario = buscarHorario(estado.horarios, estado.seleccion);
       if (!horario) return;
       const confirmado = await confirmarAccion({
         titulo: 'Eliminar horario de atención',
@@ -319,28 +274,27 @@ export default {
       });
       if (!confirmado) return;
       try {
-        eliminarHorario({ horarioId: horario.id });
+        await eliminarHorario(horario.id);
       } catch (error) {
-        if (!(error instanceof ErrorDeDominio)) throw error;
         mostrarToast(error.message, 'error');
         return;
       }
       estado.seleccion = null;
-      renderizar();
+      await cargarSemana();
       mostrarToast('Horario eliminado correctamente.');
     }
 
+    // Cambia a la semana anterior o siguiente.
     function cambiarSemana(direccion) {
       estado.lunes = sumarDias(estado.lunes, direccion * 7);
       estado.seleccion = null;
-      renderizar();
+      cargarSemana();
     }
 
     const acciones = {
       'seleccionar-medico': (elemento) => {
-        Object.assign(estado, { medicoId: elemento.dataset.medico, seleccion: null, lunes: obtenerLunes(hoyISO()) });
-        renderizar();
-        contenedor.querySelector('.medico-agenda--seleccionado')?.focus();
+        Object.assign(estado, { medicoId: Number(elemento.dataset.medico), seleccion: null, lunes: obtenerLunes(hoyISO()) });
+        cargarSemana();
       },
       'seleccionar-horario': (elemento) => {
         estado.seleccion = { fecha: elemento.dataset.fecha, hora: elemento.dataset.hora };
@@ -358,7 +312,21 @@ export default {
       if (elemento && !elemento.disabled) acciones[elemento.dataset.accion]?.(elemento);
     });
 
-    renderizar();
-    return storage.suscribir(renderizar);
+    contenedor.innerHTML = renderizarCargando('Cargando médicos y agendas…');
+    listarMedicos({ incluirInactivos: true })
+      .then((medicos) => {
+        if (!montado) return;
+        estado.medicos = medicos;
+        const solicitado = medicos.find((medico) => medico.id === Number(contexto.params.medico));
+        estado.medicoId = (solicitado ?? medicos[0])?.id ?? null;
+        cargarSemana();
+      })
+      .catch((error) => {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      });
+
+    return () => {
+      montado = false;
+    };
   },
 };

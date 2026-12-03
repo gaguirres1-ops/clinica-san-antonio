@@ -1,24 +1,29 @@
-import * as storage from '../core/storage.js';
-import { esCitaActiva, esCitaFutura, listarCitas, listarMedicos } from '../core/dominio.js';
+import { codigoCita, esCitaFutura } from '../core/dominio.js';
 import { hoyISO, partesDeFecha } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
+import { listarCitas, listarMedicos } from '../core/servicios.js';
 import {
   escaparHtml,
   icono,
   insigniaEstado,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarVacio,
 } from '../core/ui.js';
 
 const ID_MODULO = 'citas-existentes';
 
-function agruparCitasPorMedico() {
+// Agrupa las citas activas desde hoy por el id de su médico.
+function agruparCitasPorMedico(citas) {
   const hoy = hoyISO();
-  const pendientes = listarCitas((cita) => esCitaActiva(cita) && cita.fecha >= hoy);
-  return pendientes.reduce((grupos, cita) => grupos.set(cita.medicoId, [...(grupos.get(cita.medicoId) ?? []), cita]), new Map());
+  return citas
+    .filter((cita) => cita.fecha >= hoy)
+    .reduce((grupos, cita) => grupos.set(cita.medicoId, [...(grupos.get(cita.medicoId) ?? []), cita]), new Map());
 }
 
+// Dibuja el botón «Reasignar médico» de una cita.
 function renderizarAccionReasignar(cita) {
   if (!esCitaFutura(cita)) {
     return `<button class="boton boton--secundario boton--pequeno" type="button" disabled>${icono('reasignar')}Reasignar médico</button>`;
@@ -26,6 +31,7 @@ function renderizarAccionReasignar(cita) {
   return `<a class="boton boton--suave boton--pequeno" href="${construirHash('reasignar-medico', { cita: cita.id })}">${icono('reasignar')}Reasignar médico</a>`;
 }
 
+// Dibuja una cita pendiente de un médico.
 function renderizarFilaCita(cita) {
   const { dia, mes } = partesDeFecha(cita.fecha);
   return `
@@ -33,7 +39,7 @@ function renderizarFilaCita(cita) {
       <span class="cita-pendiente__fecha"><b>${dia}</b><small>${escaparHtml(mes)}</small></span>
       <span class="cita-pendiente__info">
         <strong>${escaparHtml(cita.hora)} · ${escaparHtml(cita.paciente?.nombre ?? '')}</strong>
-        <small>${escaparHtml(cita.id)} · ${escaparHtml(cita.consultorio)}</small>
+        <small>${escaparHtml(codigoCita(cita.id))} · ${escaparHtml(cita.consultorio)}</small>
       </span>
       ${insigniaEstado(cita.estado)}
       <span class="cita-pendiente__acciones">
@@ -43,6 +49,7 @@ function renderizarFilaCita(cita) {
     </li>`;
 }
 
+// Dibuja un médico con sus citas pendientes.
 function renderizarMedico(medico, citas) {
   return `
     <section class="panel medico-citas" aria-label="Citas pendientes de ${escaparHtml(medico.nombre)}">
@@ -67,9 +74,11 @@ export default {
   roles: ['administrador'],
   seccion: 'Gestión',
   montar(contenedor) {
-    function renderizar() {
-      const medicos = listarMedicos({ soloActivos: false });
-      const grupos = agruparCitasPorMedico();
+    let montado = true;
+
+    // Dibuja cada médico con sus citas pendientes.
+    function renderizar(medicos, citas) {
+      const grupos = agruparCitasPorMedico(citas);
       contenedor.innerHTML = `
         ${renderizarEncabezado({
     titulo: 'Detalles de citas existentes',
@@ -82,7 +91,17 @@ export default {
         </div>`;
     }
 
-    renderizar();
-    return storage.suscribir(renderizar);
+    contenedor.innerHTML = renderizarCargando('Cargando médicos y citas…');
+    Promise.all([listarMedicos({ incluirInactivos: true }), listarCitas({ activas: true })])
+      .then(([medicos, citas]) => {
+        if (montado) renderizar(medicos, citas);
+      })
+      .catch((error) => {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      });
+
+    return () => {
+      montado = false;
+    };
   },
 };

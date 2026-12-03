@@ -8,6 +8,7 @@ const TABLA_POR_ROL = {
   administrador: { tabla: 'administrador', columna: 'id_administrador' },
 };
 
+// Obtiene los usuarios que recibirán la notificación.
 async function resolverDestinatarios(cliente, destinatarioRol, destinatarioId) {
   if (destinatarioId) return [destinatarioId];
   const origen = TABLA_POR_ROL[destinatarioRol];
@@ -16,6 +17,7 @@ async function resolverDestinatarios(cliente, destinatarioRol, destinatarioId) {
   return rows.map((fila) => fila.id);
 }
 
+// Crea una notificación para uno o varios destinatarios.
 export async function notificar(cliente, { destinatarioRol, destinatarioId = null, titulo, mensaje, citaId = null }) {
   const destinatarios = await resolverDestinatarios(cliente, destinatarioRol, destinatarioId);
   if (!destinatarios.length) return null;
@@ -31,6 +33,7 @@ export async function notificar(cliente, { destinatarioRol, destinatarioId = nul
   return notificacion.id_notificacion;
 }
 
+// Convierte la notificación al JSON de la API.
 function serializar(fila) {
   return {
     id: fila.id_notificacion,
@@ -43,6 +46,7 @@ function serializar(fila) {
   };
 }
 
+// Lista las notificaciones del usuario.
 export async function listarNotificaciones(usuarioId, { limite, desplazamiento, soloNoLeidas = false }) {
   const filtro = soloNoLeidas ? 'and not d.leida' : '';
   const { rows } = await consultar(
@@ -62,6 +66,7 @@ export async function listarNotificaciones(usuarioId, { limite, desplazamiento, 
   return { datos: rows.map(serializar), total: conteo.total, noLeidas: conteo.no_leidas, limite, desplazamiento };
 }
 
+// Marca una notificación como leída.
 export async function marcarLeida(usuarioId, notificacionId) {
   const { rows: [fila] } = await consultar(
     `update destinatario_notificacion
@@ -80,6 +85,7 @@ export async function marcarLeida(usuarioId, notificacionId) {
   return serializar(notificacion);
 }
 
+// Marca todas las notificaciones como leídas.
 export async function marcarTodasLeidas(usuarioId) {
   return transaccion(async (cliente) => {
     const { rowCount } = await cliente.query(

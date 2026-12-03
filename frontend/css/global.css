@@ -610,6 +610,16 @@ button {
   animation: girar .7s linear infinite;
 }
 
+.cargando {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 16px;
+  color: var(--color-texto-suave, #64748b);
+  font-weight: 500;
+}
+
 @keyframes girar {
   to {
     transform: rotate(360deg);

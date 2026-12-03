@@ -1,7 +1,7 @@
 import { API_URL } from '../config.js';
-import * as storage from './storage.js';
 
 const CLAVE_TOKEN = 'clinica-san-antonio:token';
+const CLAVE_USUARIO = 'clinica-san-antonio:usuario';
 const TIEMPO_ESPERA_MS = 75_000;
 const RETRASO_AVISO_MS = 2_500;
 const RUTAS_SIN_CIERRE_POR_401 = ['/auth/login', '/auth/registro'];
@@ -12,6 +12,7 @@ const MENSAJE_SIN_CONEXION = 'No se pudo conectar con el servidor. Revisa tu con
 const MENSAJE_NO_DISPONIBLE = 'El servidor no está disponible en este momento. Inténtalo nuevamente en un minuto.';
 const MENSAJE_TIEMPO_AGOTADO = 'El servidor tardó demasiado en responder. Inténtalo nuevamente en un minuto.';
 
+// Error que devuelve el servidor, con mensaje en español, código y estado HTTP.
 export class ErrorDeApi extends Error {
   constructor(mensaje, { codigo = 'error', estado = 0, campo = null } = {}) {
     super(mensaje);
@@ -22,6 +23,7 @@ export class ErrorDeApi extends Error {
   }
 }
 
+// Lee el token JWT guardado en esta pestaña.
 export function leerToken() {
   try {
     return sessionStorage.getItem(CLAVE_TOKEN);
@@ -30,6 +32,7 @@ export function leerToken() {
   }
 }
 
+// Guarda el token JWT de la sesión (se borra al cerrar la pestaña).
 export function guardarToken(token) {
   try {
     sessionStorage.setItem(CLAVE_TOKEN, token);
@@ -38,20 +41,41 @@ export function guardarToken(token) {
   }
 }
 
+// Borra el token y el usuario de la sesión.
 export function eliminarToken() {
   try {
     sessionStorage.removeItem(CLAVE_TOKEN);
+    sessionStorage.removeItem(CLAVE_USUARIO);
   } catch (error) {
     console.warn('No se pudo borrar la sesión de este navegador.', error);
   }
 }
 
+// Lee el usuario autenticado guardado en la sesión.
+export function leerUsuario() {
+  try {
+    return JSON.parse(sessionStorage.getItem(CLAVE_USUARIO));
+  } catch {
+    return null;
+  }
+}
+
+// Guarda el usuario autenticado para mostrarlo en el encabezado.
+export function guardarUsuario(usuario) {
+  try {
+    sessionStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario));
+  } catch (error) {
+    console.warn('No se pudo guardar el usuario en este navegador.', error);
+  }
+}
+
+// Cierra la sesión y vuelve al login cuando el servidor responde 401.
 function cerrarSesionPorExpiracion() {
   eliminarToken();
-  storage.cerrarSesionGuardada();
   if (!location.pathname.endsWith(PAGINA_DE_ACCESO)) location.replace(PAGINA_DE_ACCESO);
 }
 
+// Lee el cuerpo JSON de una respuesta (null si está vacío o no es JSON).
 async function leerCuerpo(respuesta) {
   const texto = await respuesta.text();
   try {
@@ -61,6 +85,7 @@ async function leerCuerpo(respuesta) {
   }
 }
 
+// Convierte una respuesta de error en un ErrorDeApi con mensaje legible.
 function crearErrorDeRespuesta(respuesta, cuerpo) {
   if (!cuerpo?.mensaje) {
     return new ErrorDeApi(MENSAJE_NO_DISPONIBLE, { codigo: 'servidor-no-disponible', estado: respuesta.status });
@@ -68,6 +93,7 @@ function crearErrorDeRespuesta(respuesta, cuerpo) {
   return new ErrorDeApi(cuerpo.mensaje, { codigo: cuerpo.codigo, estado: respuesta.status, campo: cuerpo.campo ?? null });
 }
 
+// Llama a la API con el token JWT; lanza ErrorDeApi si falla o no hay conexión.
 export async function solicitar(metodo, ruta, { cuerpo, alTardar } = {}) {
   if (!API_URL) throw new ErrorDeApi(MENSAJE_SIN_CONFIGURAR, { codigo: 'sin-configuracion' });
 

@@ -12,6 +12,7 @@ const DIAS_POR_DEFECTO = 28;
 const DIAS_MAXIMOS_CONSULTA = 92;
 const LIMITE_HORARIOS = 2000;
 
+// Convierte una fila de horario al JSON de la API.
 function serializar(fila) {
   return {
     id: fila.id_horario,
@@ -25,6 +26,7 @@ function serializar(fila) {
   };
 }
 
+// Lista la agenda de un médico en un rango de fechas.
 export async function listarHorarios(solicitante, consulta) {
   const medicoId = v.entero(consulta.medicoId, { campo: 'medicoId', etiqueta: 'El médico' });
   const desde = v.fechaIso(consulta.desde, { campo: 'desde', etiqueta: 'La fecha inicial', opcional: true }) ?? hoyLima();
@@ -58,6 +60,7 @@ export async function listarHorarios(solicitante, consulta) {
   return { datos: rows.map(serializar), total: rows.length, desde, hasta };
 }
 
+// Determina de qué médico es la agenda a modificar.
 async function resolverMedicoDeLaAgenda(solicitante, cuerpo) {
   if (solicitante.rol === 'medico') {
     if (cuerpo.medicoId !== undefined && Number(cuerpo.medicoId) !== solicitante.id) {
@@ -68,6 +71,7 @@ async function resolverMedicoDeLaAgenda(solicitante, cuerpo) {
   return v.entero(cuerpo.medicoId, { campo: 'medicoId', etiqueta: 'El médico' });
 }
 
+// Obtiene la duración de los bloques de la agenda.
 async function duracionDeLaAgenda(cliente, agendaId) {
   const { rows: [fila] } = await cliente.query(
     `select (extract(epoch from (hora_fin - hora_inicio)) / 60)::int as minutos, count(*) as cantidad
@@ -78,6 +82,7 @@ async function duracionDeLaAgenda(cliente, agendaId) {
   return fila?.minutos ?? DURACION_POR_DEFECTO_MINUTOS;
 }
 
+// Agrega un horario sin cruces ni fuera de jornada.
 export async function agregarHorario(solicitante, cuerpo) {
   v.exigirObjeto(cuerpo);
   const fecha = v.fechaIso(cuerpo.fecha, { campo: 'fecha', etiqueta: 'La fecha' });
@@ -122,6 +127,7 @@ export async function agregarHorario(solicitante, cuerpo) {
   });
 }
 
+// Elimina un horario disponible sin historial.
 export async function eliminarHorario(solicitante, horarioId) {
   return transaccion(async (cliente) => {
     const { rows: [horario] } = await cliente.query(

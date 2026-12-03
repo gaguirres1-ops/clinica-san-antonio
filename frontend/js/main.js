@@ -1,4 +1,3 @@
-import * as storage from './core/storage.js';
 import { cerrarSesion, haySesionActiva, usuarioAutenticado } from './core/autenticacion.js';
 import {
   alCambiarRuta,
@@ -6,20 +5,18 @@ import {
   iniciarNavegacion,
   leerRutaActual,
   navegar,
-  refrescarVista,
   registrarRutas,
   rutasDelMenu,
 } from './core/navigation.js';
+import { ROLES } from './core/dominio.js';
 import {
-  ROLES,
   listarCitasPorAtender,
+  listarNotificaciones,
   marcarNotificacionLeida,
   marcarNotificacionesLeidas,
-  notificacionesDe,
-  usuarioDeSesion,
-} from './core/dominio.js';
+} from './core/servicios.js';
 import { formatearHace } from './core/fechas.js';
-import { confirmarAccion, escaparHtml, icono, mostrarToast, obtenerIniciales } from './core/ui.js';
+import { escaparHtml, icono, mostrarToast, obtenerIniciales } from './core/ui.js';
 import inicio from './core/inicio.js';
 import detalleCita from './core/detalleCita.js';
 import reservarCita from './modules/reservarCita.js';
@@ -32,7 +29,7 @@ import pagarCita from './modules/pagarCita.js';
 import reasignarMedico from './modules/reasignarMedico.js';
 
 const SECCIONES_DEL_MENU = ['General', 'Citas', 'Atención médica', 'Gestión'];
-const LIMITE_NOTIFICACIONES = 20;
+const INTERVALO_NOTIFICACIONES_MS = 60_000;
 
 const elementos = {
   navegacion: document.getElementById('navegacion'),
@@ -50,7 +47,6 @@ const elementos = {
   usuarioDetalle: document.getElementById('usuarioDetalle'),
   botonMenu: document.getElementById('botonMenu'),
   fondoMenu: document.getElementById('fondoMenu'),
-  botonRestablecer: document.getElementById('botonRestablecer'),
 };
 
 const sesionActiva = haySesionActiva();
@@ -59,19 +55,23 @@ if (!sesionActiva) {
   location.replace('login.html');
 }
 
-let sesion = storage.obtenerSesion();
+const usuario = usuarioAutenticado();
+const rol = usuario?.rol;
+const estado = { notificaciones: [], noLeidas: 0, citaPorAtender: null };
 
+// Entrega a cada vista el rol y el usuario autenticado.
 function obtenerContexto() {
-  return { sesion, rol: sesion.rol, usuario: usuarioDeSesion(sesion) };
+  return { rol, usuario };
 }
 
+// Muestra nombre, rol y detalle reales del usuario autenticado en el encabezado.
 function renderizarUsuario() {
-  const usuario = usuarioAutenticado() ?? usuarioDeSesion(sesion);
-  elementos.usuarioIniciales.textContent = obtenerIniciales(usuario?.nombre ?? '');
-  elementos.usuarioNombre.textContent = usuario?.nombre ?? 'Usuario';
-  elementos.usuarioDetalle.textContent = `${ROLES[sesion.rol].etiqueta} · ${usuario?.detalle ?? ''}`;
+  elementos.usuarioIniciales.textContent = obtenerIniciales(usuario.nombre);
+  elementos.usuarioNombre.textContent = usuario.nombre;
+  elementos.usuarioDetalle.textContent = `${ROLES[rol].etiqueta} · ${usuario.detalle ?? ''}`;
 }
 
+// Dibuja el menú del usuario con la opción Cerrar sesión.
 function renderizarMenuRol() {
   elementos.menuRol.innerHTML = `
     <button class="menu-rol__opcion" type="button" role="menuitem" data-accion="cerrar-sesion">
@@ -79,35 +79,43 @@ function renderizarMenuRol() {
     </button>`;
 }
 
+// Abre o cierra el menú del usuario.
 function alternarMenuRol(abrir = elementos.menuRol.hidden) {
   elementos.menuRol.hidden = !abrir;
   elementos.botonRol.setAttribute('aria-expanded', String(abrir));
   if (abrir) renderizarMenuRol();
 }
 
-function buscarCitaParaDetalle() {
-  const usuarioId = sesion.usuarios[sesion.rol];
-  if (sesion.rol === 'medico') return listarCitasPorAtender(usuarioId)[0] ?? null;
-  return null;
+// Busca la primera cita que el médico puede atender para enlazarla en el menú.
+async function cargarCitaParaDetalle() {
+  if (rol !== 'medico') return;
+  try {
+    [estado.citaPorAtender = null] = await listarCitasPorAtender();
+    renderizarMenu();
+  } catch (error) {
+    console.warn('No se pudo cargar la cita por atender.', error);
+  }
 }
 
+// Arma las entradas del menú lateral según el rol.
 function crearEntradasDelMenu() {
-  const entradas = rutasDelMenu(sesion.rol).map((ruta) => ({
+  const entradas = rutasDelMenu(rol).map((ruta) => ({
     id: ruta.id, titulo: ruta.titulo, icono: ruta.icono, seccion: ruta.seccion, href: construirHash(ruta.id),
   }));
-  const cita = buscarCitaParaDetalle();
+  const cita = estado.citaPorAtender;
   if (cita) {
     entradas.push({
       id: 'detalle-cita',
       titulo: 'Detalle de cita',
       icono: 'documento',
-      seccion: sesion.rol === 'medico' ? 'Atención médica' : 'Citas',
+      seccion: rol === 'medico' ? 'Atención médica' : 'Citas',
       href: construirHash('detalle-cita', { id: cita.id }),
     });
   }
   return entradas;
 }
 
+// Dibuja el menú lateral y la navegación superior.
 function renderizarMenu() {
   const rutaActiva = leerRutaActual().id;
   const entradas = crearEntradasDelMenu();
@@ -133,17 +141,16 @@ function renderizarMenu() {
     .join('');
 }
 
+// Dibuja la campana y la lista de notificaciones con los datos del servidor.
 function renderizarNotificaciones() {
-  const notificaciones = notificacionesDe(sesion);
-  const noLeidas = notificaciones.filter((notificacion) => !notificacion.leida).length;
-
+  const { notificaciones, noLeidas } = estado;
   elementos.contadorNotificaciones.hidden = noLeidas === 0;
   elementos.contadorNotificaciones.textContent = noLeidas > 9 ? '9+' : String(noLeidas);
   elementos.botonNotificaciones.setAttribute('aria-label', noLeidas ? `Notificaciones, ${noLeidas} sin leer` : 'Notificaciones');
   elementos.botonMarcarLeidas.disabled = noLeidas === 0;
 
   elementos.listaNotificaciones.innerHTML = notificaciones.length
-    ? notificaciones.slice(0, LIMITE_NOTIFICACIONES).map((notificacion) => `
+    ? notificaciones.map((notificacion) => `
         <li>
           <button class="notificacion${notificacion.leida ? '' : ' notificacion--no-leida'}" type="button" data-notificacion="${escaparHtml(notificacion.id)}">
             <strong>${escaparHtml(notificacion.titulo)}</strong>
@@ -154,12 +161,26 @@ function renderizarNotificaciones() {
     : '<li class="panel-notificaciones__vacio">No tienes notificaciones.</li>';
 }
 
+// Pide las notificaciones al servidor y vuelve a dibujar la campana.
+async function cargarNotificaciones() {
+  try {
+    const respuesta = await listarNotificaciones();
+    estado.notificaciones = respuesta.datos;
+    estado.noLeidas = respuesta.noLeidas;
+    renderizarNotificaciones();
+  } catch (error) {
+    console.warn('No se pudieron cargar las notificaciones.', error);
+  }
+}
+
+// Abre o cierra el panel de notificaciones.
 function alternarPanelNotificaciones(abrir = elementos.panelNotificaciones.hidden) {
   elementos.panelNotificaciones.hidden = !abrir;
   elementos.botonNotificaciones.setAttribute('aria-expanded', String(abrir));
-  if (abrir) renderizarNotificaciones();
+  if (abrir) cargarNotificaciones();
 }
 
+// Abre o cierra el menú lateral (móvil).
 function alternarMenuLateral(abrir = !document.body.classList.contains('menu-abierto')) {
   document.body.classList.toggle('menu-abierto', abrir);
   elementos.fondoMenu.hidden = !abrir;
@@ -167,34 +188,38 @@ function alternarMenuLateral(abrir = !document.body.classList.contains('menu-abi
   elementos.botonMenu.setAttribute('aria-label', abrir ? 'Cerrar menú' : 'Abrir menú');
 }
 
-function abrirNotificacion(id) {
-  const notificacion = notificacionesDe(sesion).find((item) => item.id === id);
+// Marca una notificación como leída y abre la cita relacionada.
+async function abrirNotificacion(id) {
+  const notificacion = estado.notificaciones.find((item) => item.id === id);
   if (!notificacion) return;
-  marcarNotificacionLeida(id);
   alternarPanelNotificaciones(false);
+  try {
+    if (!notificacion.leida) await marcarNotificacionLeida(id);
+  } catch (error) {
+    mostrarToast(error.message, 'error');
+  }
+  cargarNotificaciones();
   if (notificacion.citaId) navegar('detalle-cita', { id: notificacion.citaId });
 }
 
-async function restablecerDatos() {
-  const confirmado = await confirmarAccion({
-    titulo: 'Restablecer datos de demostración',
-    mensaje: 'Se eliminarán las citas, pagos, notificaciones y cuentas creadas en este navegador y se cargarán los datos iniciales. Esta acción no se puede deshacer.',
-    textoConfirmar: 'Restablecer datos',
-    peligro: true,
-  });
-  if (!confirmado) return;
-  storage.restablecer();
-  alternarMenuLateral(false);
-  navegar('inicio');
-  mostrarToast('Datos de demostración restablecidos.');
+// Marca todas las notificaciones como leídas.
+async function leerTodasLasNotificaciones() {
+  try {
+    await marcarNotificacionesLeidas();
+  } catch (error) {
+    mostrarToast(error.message, 'error');
+  }
+  cargarNotificaciones();
 }
 
+// Dibuja el encabezado, el menú y las notificaciones.
 function renderizarShell() {
   renderizarUsuario();
   renderizarMenu();
   renderizarNotificaciones();
 }
 
+// Conecta los botones del encabezado y del menú con sus acciones.
 function registrarEventosDelShell() {
   elementos.botonNotificaciones.addEventListener('click', (evento) => {
     evento.stopPropagation();
@@ -203,13 +228,12 @@ function registrarEventosDelShell() {
 
   elementos.listaNotificaciones.addEventListener('click', (evento) => {
     const boton = evento.target.closest('[data-notificacion]');
-    if (boton) abrirNotificacion(boton.dataset.notificacion);
+    if (boton) abrirNotificacion(Number(boton.dataset.notificacion));
   });
 
-  elementos.botonMarcarLeidas.addEventListener('click', () => marcarNotificacionesLeidas(sesion));
+  elementos.botonMarcarLeidas.addEventListener('click', leerTodasLasNotificaciones);
   elementos.botonMenu.addEventListener('click', () => alternarMenuLateral());
   elementos.fondoMenu.addEventListener('click', () => alternarMenuLateral(false));
-  elementos.botonRestablecer.addEventListener('click', restablecerDatos);
   elementos.botonRol.addEventListener('click', (evento) => {
     evento.stopPropagation();
     alternarMenuRol();
@@ -242,20 +266,19 @@ function registrarEventosDelShell() {
   });
 }
 
+// Registra las rutas, dibuja el shell y empieza a cargar datos reales del servidor.
 function iniciarAplicacion() {
   registrarRutas([inicio, reservarCita, reprogramarCita, diagnostico, gestionarAgenda, citasExistentes, reasignarMedico, misCitas, pagarCita, detalleCita]);
   registrarEventosDelShell();
-  storage.suscribir(() => {
-    renderizarUsuario();
-    renderizarMenu();
-    renderizarNotificaciones();
-  });
   alCambiarRuta(() => {
     renderizarMenu();
     alternarMenuLateral(false);
+    cargarNotificaciones();
+    cargarCitaParaDetalle();
   });
   renderizarShell();
   iniciarNavegacion({ contenedor: elementos.vista, contexto: obtenerContexto });
+  setInterval(cargarNotificaciones, INTERVALO_NOTIFICACIONES_MS);
 }
 
 if (sesionActiva) iniciarAplicacion();

@@ -6,6 +6,7 @@ import { notificar } from './notificaciones.js';
 
 const ESTADOS = ['Pendiente', 'Aprobada'];
 
+// Convierte la solicitud de reembolso al JSON de la API.
 function serializar(fila) {
   return {
     id: fila.id_solicitud,
@@ -19,6 +20,7 @@ function serializar(fila) {
   };
 }
 
+// Lista las solicitudes de reembolso.
 export async function listarReembolsos(consulta) {
   const estado = v.opcionDeLista(consulta.estado, ESTADOS, { campo: 'estado', etiqueta: 'El estado', opcional: true });
   const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 50, limiteMaximo: 200 });
@@ -37,6 +39,7 @@ export async function listarReembolsos(consulta) {
   return { datos: rows.map(serializar), limite, desplazamiento };
 }
 
+// Aprueba un reembolso y cancela el pago.
 export async function aprobarReembolso(usuario, solicitudId) {
   return transaccion(async (cliente) => {
     const { rows: [solicitud] } = await cliente.query(

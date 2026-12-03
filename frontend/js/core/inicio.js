@@ -1,22 +1,16 @@
-import * as storage from './storage.js';
-import {
-  ESTADOS_CITA,
-  ESTADOS_HORARIO,
-  esCitaActiva,
-  esCitaFutura,
-  listarCitas,
-  listarCitasPorAtender,
-  listarMedicos,
-} from './dominio.js';
-import { esFuturo, formatearFecha, hoyISO } from './fechas.js';
+import { ESTADOS_CITA, ESTADOS_HORARIO, codigoCita } from './dominio.js';
+import { esFuturo, formatearFecha, hoyISO, sumarDias } from './fechas.js';
 import { construirHash } from './navigation.js';
+import { listarCitas, listarCitasPorAtender, listarHorarios, listarMedicos } from './servicios.js';
 import {
   escaparHtml,
   formatearMoneda,
   icono,
   insigniaEstado,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarListaCitas,
   renderizarVacio,
 } from './ui.js';
@@ -32,6 +26,7 @@ const SERVICIOS = [
   { icono: 'campana', titulo: 'Notificaciones', detalle: 'Recibe recordatorios de tus citas.' },
 ];
 
+// Dibuja un indicador numérico del panel de administración.
 function renderizarIndicador({ iconoIndicador, etiqueta, valor, variante = '' }) {
   return `
     <article class="indicador${variante ? ` indicador--${variante}` : ''}">
@@ -43,6 +38,7 @@ function renderizarIndicador({ iconoIndicador, etiqueta, valor, variante = '' })
     </article>`;
 }
 
+// Dibuja un panel con una lista de citas.
 function renderizarSeccionCitas({ titulo, citas, mostrar, vacio }) {
   return `
     <section class="panel">
@@ -53,6 +49,7 @@ function renderizarSeccionCitas({ titulo, citas, mostrar, vacio }) {
     </section>`;
 }
 
+// Dibuja los filtros por especialidad.
 function renderizarFiltros(especialidades, filtroActivo) {
   const opciones = [TODAS_LAS_ESPECIALIDADES, ...especialidades];
   return `
@@ -61,6 +58,7 @@ function renderizarFiltros(especialidades, filtroActivo) {
     </div>`;
 }
 
+// Dibuja la tarjeta de un especialista.
 function renderizarTarjetaMedico(medico, destino) {
   return `
     <article class="tarjeta-especialista">
@@ -77,8 +75,8 @@ function renderizarTarjetaMedico(medico, destino) {
     </article>`;
 }
 
-function renderizarEspecialistas(filtroActivo, destino) {
-  const medicos = listarMedicos();
+// Dibuja la sección de especialistas con su filtro.
+function renderizarEspecialistas(medicos, filtroActivo, destino) {
   const especialidades = [...new Set(medicos.map((medico) => medico.especialidad?.nombre).filter(Boolean))];
   const visibles = medicos.filter((medico) => !filtroActivo || medico.especialidad?.nombre === filtroActivo);
   return `
@@ -91,6 +89,7 @@ function renderizarEspecialistas(filtroActivo, destino) {
     </section>`;
 }
 
+// Dibuja la portada y los servicios del paciente.
 function renderizarPortadaPaciente() {
   return `
     <section class="portada" aria-labelledby="tituloPortada">
@@ -115,6 +114,7 @@ function renderizarPortadaPaciente() {
     </section>`;
 }
 
+// Dibuja la lista «Mis citas» del paciente.
 function renderizarMisCitas(citas) {
   if (!citas.length) {
     return `
@@ -136,7 +136,7 @@ function renderizarMisCitas(citas) {
               ${renderizarAvatarMedico(cita.medico, 'lista')}
               <span class="mis-citas__info">
                 <strong>${escaparHtml(cita.medico?.nombre ?? '')}</strong>
-                <small>${escaparHtml(cita.medico?.especialidad?.nombre ?? '')} · <span class="codigo">${escaparHtml(cita.id)}</span></small>
+                <small>${escaparHtml(cita.medico?.especialidad?.nombre ?? '')} · <span class="codigo">${escaparHtml(codigoCita(cita.id))}</span></small>
               </span>
               <span class="mis-citas__fecha">${icono('calendario')}${escaparHtml(formatearFecha(cita.fecha))} · ${escaparHtml(cita.hora)}</span>
               ${insigniaEstado(cita.estado)}
@@ -147,19 +147,18 @@ function renderizarMisCitas(citas) {
     </section>`;
 }
 
-function renderizarInicioPaciente({ usuario }, filtroActivo) {
-  const citas = listarCitas((cita) => cita.pacienteId === usuario.id && cita.estado !== ESTADOS_CITA.CANCELADA);
+// Arma la portada del paciente con especialistas y sus citas.
+function renderizarInicioPaciente({ medicos, citas }, filtroActivo) {
   return `
     ${renderizarPortadaPaciente()}
-    ${renderizarEspecialistas(filtroActivo, { ruta: 'reservar-cita', texto: 'Reservar' })}
-    ${renderizarMisCitas(citas)}`;
+    ${renderizarEspecialistas(medicos, filtroActivo, { ruta: 'reservar-cita', texto: 'Reservar' })}
+    ${renderizarMisCitas(citas.filter((cita) => cita.estado !== ESTADOS_CITA.CANCELADA))}`;
 }
 
-function renderizarInicioMedico({ usuario }) {
-  const porAtender = listarCitasPorAtender(usuario.id);
+// Arma el inicio del médico con las citas por atender y las próximas.
+function renderizarInicioMedico({ porAtender, activasFuturas }) {
   const idsPorAtender = new Set(porAtender.map((cita) => cita.id));
-  const proximas = listarCitas((cita) => cita.medicoId === usuario.id && esCitaActiva(cita) && esCitaFutura(cita))
-    .filter((cita) => !idsPorAtender.has(cita.id));
+  const proximas = activasFuturas.filter((cita) => !idsPorAtender.has(cita.id));
 
   return `
     ${renderizarEncabezado({ titulo: 'Citas por atender', conMigas: false })}
@@ -179,22 +178,21 @@ function renderizarInicioMedico({ usuario }) {
     </div>`;
 }
 
-function renderizarInicioAdministrador(_contexto, filtroActivo) {
-  const hoy = hoyISO();
-  const activasFuturas = listarCitas((cita) => esCitaActiva(cita) && esFuturo(cita.fecha, cita.hora));
+// Arma el panel del administrador con indicadores, citas y especialistas.
+function renderizarInicioAdministrador({ medicos, activasFuturas, recientes, horarios }, filtroActivo) {
   const pendientesDePago = activasFuturas.filter((cita) => cita.estado === ESTADOS_CITA.PENDIENTE_PAGO);
-  const horariosFuturos = storage.filtrar('horarios', (horario) => horario.fecha >= hoy && horario.estado !== ESTADOS_HORARIO.BLOQUEADO && esFuturo(horario.fecha, horario.hora));
+  const horariosFuturos = horarios.filter((horario) => horario.estado !== ESTADOS_HORARIO.BLOQUEADO && esFuturo(horario.fecha, horario.hora));
   const ocupados = horariosFuturos.filter((horario) => horario.estado === ESTADOS_HORARIO.OCUPADO).length;
-  const ocupacion = horariosFuturos.length ? Math.round((ocupados / horariosFuturos.length) * 100) : 0;
-  const recientes = listarCitas(() => true).sort((a, b) => b.creadaEn.localeCompare(a.creadaEn));
+  const porcentaje = horariosFuturos.length ? (ocupados / horariosFuturos.length) * 100 : 0;
+  const ocupacion = ocupados > 0 && porcentaje < 1 ? '<1' : Math.round(porcentaje);
 
   return `
     ${renderizarEncabezado({ titulo: 'Panel de administración', conMigas: false })}
     <div class="indicadores">
       ${renderizarIndicador({ iconoIndicador: 'calendario', etiqueta: 'Citas programadas', valor: String(activasFuturas.length) })}
       ${renderizarIndicador({ iconoIndicador: 'dinero', etiqueta: 'Pendientes de pago', valor: String(pendientesDePago.length), variante: pendientesDePago.length ? 'alerta' : '' })}
-      ${renderizarIndicador({ iconoIndicador: 'estetoscopio', etiqueta: 'Médicos activos', valor: String(listarMedicos().length) })}
-      ${renderizarIndicador({ iconoIndicador: 'grafico', etiqueta: 'Ocupación de agenda', valor: `${ocupacion} %` })}
+      ${renderizarIndicador({ iconoIndicador: 'estetoscopio', etiqueta: 'Médicos activos', valor: String(medicos.length) })}
+      ${renderizarIndicador({ iconoIndicador: 'grafico', etiqueta: 'Ocupación de agenda (28 días)', valor: `${ocupacion} %` })}
     </div>
     <div class="rejilla-inicio">
       ${renderizarSeccionCitas({
@@ -210,13 +208,35 @@ function renderizarInicioAdministrador(_contexto, filtroActivo) {
         vacio: { iconoVacio: 'pulso', titulo: 'Sin actividad registrada' },
       })}
     </div>
-    ${renderizarEspecialistas(filtroActivo, { ruta: 'gestionar-agenda', texto: 'Agenda' })}`;
+    ${renderizarEspecialistas(medicos, filtroActivo, { ruta: 'gestionar-agenda', texto: 'Agenda' })}`;
 }
 
 const VISTAS_POR_ROL = {
   paciente: renderizarInicioPaciente,
   medico: renderizarInicioMedico,
   administrador: renderizarInicioAdministrador,
+};
+
+// Descarga del servidor solo los datos que necesita el inicio de cada rol.
+const CARGADORES_POR_ROL = {
+  async paciente() {
+    const [medicos, citas] = await Promise.all([listarMedicos(), listarCitas()]);
+    return { medicos, citas };
+  },
+  async medico() {
+    const [porAtender, activasFuturas] = await Promise.all([listarCitasPorAtender(), listarCitas({ activas: true, futuras: true })]);
+    return { porAtender, activasFuturas };
+  },
+  async administrador() {
+    const [medicos, activasFuturas, recientes] = await Promise.all([
+      listarMedicos(),
+      listarCitas({ activas: true, futuras: true }),
+      listarCitas({ orden: 'desc' }),
+    ]);
+    const agendas = await Promise.all(medicos.map((medico) => listarHorarios(medico.id, { desde: hoyISO(), hasta: sumarDias(hoyISO(), 27) })));
+    recientes.sort((a, b) => b.creadaEn.localeCompare(a.creadaEn));
+    return { medicos, activasFuturas, recientes, horarios: agendas.flat() };
+  },
 };
 
 export default {
@@ -227,8 +247,11 @@ export default {
   seccion: 'General',
   montar(contenedor, contexto) {
     let filtroActivo = TODAS_LAS_ESPECIALIDADES;
+    let datos = null;
+    let montado = true;
+
     const renderizar = () => {
-      contenedor.innerHTML = VISTAS_POR_ROL[contexto.rol](contexto, filtroActivo);
+      contenedor.innerHTML = VISTAS_POR_ROL[contexto.rol](datos, filtroActivo);
     };
 
     contenedor.addEventListener('click', (evento) => {
@@ -244,7 +267,19 @@ export default {
       }
     });
 
-    renderizar();
-    return storage.suscribir(renderizar);
+    contenedor.innerHTML = renderizarCargando('Cargando tu información…');
+    CARGADORES_POR_ROL[contexto.rol]()
+      .then((resultado) => {
+        if (!montado) return;
+        datos = resultado;
+        renderizar();
+      })
+      .catch((error) => {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      });
+
+    return () => {
+      montado = false;
+    };
   },
 };

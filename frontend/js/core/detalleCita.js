@@ -1,12 +1,18 @@
-import * as storage from './storage.js';
-import { ESTADOS_CITA, ESTADOS_PAGO, esCitaActiva, esCitaFutura, obtenerCitaDetallada, puedeCancelarCita, puedeRegistrarDiagnostico, puedeReprogramarCita, puedeVerCita } from './dominio.js';
+import {
+  ESTADOS_CITA,
+  ESTADOS_PAGO,
+  codigoCita,
+  corresponderReembolso,
+  esCitaActiva,
+  esCitaFutura,
+  puedeCancelarCita,
+  puedeRegistrarDiagnostico,
+  puedeReprogramarCita,
+  tienePagoPendiente,
+} from './dominio.js';
 import { desdeISO, formatearFecha, formatearFechaLarga, formatearMomento } from './fechas.js';
 import { construirHash, puedeAcceder } from './navigation.js';
-import {
-  c_registrarCancelacion,
-  c_validarCancelacion,
-  c_verificarReembolso,
-} from './controlesCita.js';
+import { cancelarCita, listarHistorialDePaciente, obtenerCita } from './servicios.js';
 import {
   escaparHtml,
   formatearMoneda,
@@ -17,7 +23,9 @@ import {
   renderizarAviso,
   renderizarCodigoCie10,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarVacio,
 } from './ui.js';
 
@@ -42,6 +50,7 @@ const ACCIONES_DISPONIBLES = [
   },
 ];
 
+// Dibuja una fila de la ficha con ícono, etiqueta y valor.
 function renderizarFila(iconoFila, etiqueta, valor) {
   return `
     <div class="ficha__fila">
@@ -51,6 +60,7 @@ function renderizarFila(iconoFila, etiqueta, valor) {
     </div>`;
 }
 
+// Dibuja el resumen del pago de la cita.
 function renderizarPago(pago) {
   if (!pago) return renderizarVacio({ iconoVacio: 'dinero', titulo: 'Sin registro de pago' });
   const fechaReferencia = pago.fechaPago
@@ -65,6 +75,7 @@ function renderizarPago(pago) {
     </dl>`;
 }
 
+// Dibuja los tratamientos e indicaciones del diagnóstico.
 function renderizarTratamientos(diagnostico) {
   if (!diagnostico.tratamientos?.length) {
     return `
@@ -80,6 +91,7 @@ function renderizarTratamientos(diagnostico) {
         </dd></div>`;
 }
 
+// Dibuja el diagnóstico registrado de la cita.
 function renderizarDiagnostico(diagnostico) {
   if (!diagnostico) return '';
   return `
@@ -93,6 +105,7 @@ function renderizarDiagnostico(diagnostico) {
     </section>`;
 }
 
+// Dibuja el historial de eventos de la cita.
 function renderizarLineaDeTiempo(eventos) {
   const ordenados = [...eventos].sort((a, b) => b.fecha.localeCompare(a.fecha));
   return `
@@ -106,6 +119,7 @@ function renderizarLineaDeTiempo(eventos) {
     </ol>`;
 }
 
+// Dibuja un botón de acción habilitado o deshabilitado según la cita.
 function renderizarAccion(cita, accion) {
   const contenido = `${icono(accion.iconoAccion)}${escaparHtml(accion.texto)}`;
   let boton = `<button class="boton boton--${accion.variante} boton--bloque" type="button" disabled>${contenido}</button>`;
@@ -117,6 +131,7 @@ function renderizarAccion(cita, accion) {
   return `${boton}${accion.regla ? `<p class="acciones-detalle__regla">${escaparHtml(accion.regla)}</p>` : ''}`;
 }
 
+// Dibuja el panel de acciones permitidas para el rol.
 function renderizarAcciones(cita, rol) {
   const acciones = ACCIONES_DISPONIBLES.filter((accion) => (accion.roles ? accion.roles.includes(rol) : puedeAcceder(accion.ruta, rol)) && (accion.regla || accion.aplica(cita)));
   if (!acciones.length) return '';
@@ -129,6 +144,7 @@ function renderizarAcciones(cita, rol) {
     </section>`;
 }
 
+// Calcula la edad en años a partir de la fecha de nacimiento.
 function calcularEdad(fechaNacimiento) {
   const nacimiento = desdeISO(fechaNacimiento);
   const hoy = new Date();
@@ -137,13 +153,11 @@ function calcularEdad(fechaNacimiento) {
   return hoy.getFullYear() - nacimiento.getFullYear() - (cumplioAnio ? 0 : 1);
 }
 
-function renderizarInformacionDelPaciente(cita) {
+// Dibuja los datos del paciente y su historial previo (vista del médico).
+function renderizarInformacionDelPaciente(cita, historialPrevio) {
   const { paciente } = cita;
   if (!paciente) return '';
-  const historial = storage
-    .filtrar('historialClinico', (registro) => registro.pacienteId === paciente.id && registro.citaId !== cita.id)
-    .sort((a, b) => b.fecha.localeCompare(a.fecha))
-    .slice(0, 5);
+  const historial = historialPrevio.filter((registro) => registro.citaId !== cita.id).slice(0, 5);
   return `
     <section class="panel">
       <header class="panel__cabecera"><h2 class="panel__titulo">Información del paciente</h2></header>
@@ -166,8 +180,10 @@ function renderizarInformacionDelPaciente(cita) {
     </section>`;
 }
 
+// Explica si cancelar ahora genera reembolso.
 function renderizarAvisoDeReembolso(cita) {
-  const { hayPago, corresponde } = c_verificarReembolso(cita);
+  const hayPago = cita.pago?.estado === ESTADOS_PAGO.PAGADO;
+  const corresponde = hayPago && corresponderReembolso(cita);
   if (!hayPago) {
     return renderizarAviso({ tipo: 'info', titulo: 'Sin pago registrado', mensaje: 'La cita se cancelará y el horario quedará libre. No se genera solicitud de reembolso.' });
   }
@@ -176,6 +192,7 @@ function renderizarAvisoDeReembolso(cita) {
     : renderizarAviso({ tipo: 'peligro', titulo: 'Pago no reembolsable', mensaje: 'Puedes cancelar la cita, pero al faltar 24 horas o menos el pago realizado no se reembolsa.' });
 }
 
+// Avisa que la cita está cancelada y qué pasó con el pago.
 function renderizarAvisoDeCancelacion(cita) {
   if (cita.estado !== ESTADOS_CITA.CANCELADA) return '';
   const estadosDePago = {
@@ -186,11 +203,18 @@ function renderizarAvisoDeCancelacion(cita) {
   return renderizarAviso({ tipo: 'peligro', titulo: 'Cita cancelada', mensaje: `El horario fue liberado.${estadosDePago[cita.pago?.estado] ?? ''}` });
 }
 
-export async function solicitarCancelacion(citaId, { rol, usuario }) {
-  const { cita, valida } = c_validarCancelacion(citaId);
-  if (!valida) {
+// Pide confirmación y cancela la cita en el servidor; devuelve true si se canceló.
+export async function solicitarCancelacion(citaId) {
+  let cita;
+  try {
+    cita = await obtenerCita(citaId);
+  } catch (error) {
+    mostrarToast(error.message, 'error');
+    return false;
+  }
+  if (!puedeCancelarCita(cita)) {
     mostrarToast('La cita ya no puede cancelarse.', 'error');
-    return;
+    return false;
   }
   const confirmado = await confirmarAccion({
     titulo: 'Cancelar cita',
@@ -206,21 +230,25 @@ export async function solicitarCancelacion(citaId, { rol, usuario }) {
     textoCancelar: 'Volver',
     peligro: true,
   });
-  if (!confirmado) return;
+  if (!confirmado) return false;
   try {
-    c_registrarCancelacion({ citaId, actor: usuario.nombre, rol });
+    await cancelarCita(citaId);
+    mostrarToast('Cita cancelada. El horario fue liberado.');
+    return true;
   } catch (error) {
     mostrarToast(error.message, 'error');
+    return false;
   }
 }
 
+// Dibuja la ficha con médico, fecha, hora, lugar, paciente y motivo.
 function renderizarFicha(cita) {
   return `
         <section class="ficha">
           <header class="ficha__cabecera">
             <div>
               <span>Código de cita</span>
-              <b>${escaparHtml(cita.id)}</b>
+              <b>${escaparHtml(codigoCita(cita.id))}</b>
             </div>
             ${insigniaEstado(cita.estado)}
           </header>
@@ -240,10 +268,11 @@ function renderizarFicha(cita) {
         </section>`;
 }
 
+// Arma la vista simplificada del detalle para el paciente.
 function renderizarDetallePaciente(cita) {
   return `
     ${renderizarEncabezado({
-    titulo: `Cita ${cita.id}`,
+    titulo: `Cita ${codigoCita(cita.id)}`,
     descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}`,
     migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }],
   })}
@@ -252,21 +281,22 @@ function renderizarDetallePaciente(cita) {
     </div>`;
 }
 
-function renderizarDetalle(cita, rol) {
+// Arma la vista completa del detalle para médico y administrador.
+function renderizarDetalle(cita, rol, historialPrevio) {
   if (rol === 'paciente') return renderizarDetallePaciente(cita);
-  const avisoPago = cita.estado === ESTADOS_CITA.PENDIENTE_PAGO && cita.pago
+  const avisoPago = tienePagoPendiente(cita)
     ? renderizarAviso({ tipo: 'alerta', titulo: 'Pago pendiente', mensaje: `Completa el pago antes del ${formatearMomento(cita.pago.fechaLimite)} para confirmar la cita; de lo contrario, el horario será liberado.` })
     : '';
 
   return `
-    ${renderizarEncabezado({ titulo: `Cita ${cita.id}`, descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}` })}
+    ${renderizarEncabezado({ titulo: `Cita ${codigoCita(cita.id)}`, descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}` })}
     <div class="detalle-cita">
       <div class="detalle-cita__principal">
         <section class="ficha">
           <header class="ficha__cabecera">
             <div>
               <span>Código de cita</span>
-              <b>${escaparHtml(cita.id)}</b>
+              <b>${escaparHtml(codigoCita(cita.id))}</b>
             </div>
             ${insigniaEstado(cita.estado)}
           </header>
@@ -286,7 +316,7 @@ function renderizarDetalle(cita, rol) {
         </section>
         ${renderizarAvisoDeCancelacion(cita)}
         ${avisoPago}
-        ${rol === 'medico' ? renderizarInformacionDelPaciente(cita) : ''}
+        ${rol === 'medico' ? renderizarInformacionDelPaciente(cita, historialPrevio) : ''}
         ${renderizarDiagnostico(cita.diagnostico)}
       </div>
       <aside class="detalle-cita__lateral">
@@ -303,6 +333,7 @@ function renderizarDetalle(cita, rol) {
     </div>`;
 }
 
+// Muestra un mensaje cuando la cita no existe o no pertenece al usuario.
 function renderizarNoDisponible(titulo, mensaje) {
   return `
     ${renderizarEncabezado({ titulo: 'Detalle de cita' })}
@@ -322,24 +353,36 @@ export default {
   icono: 'documento',
   roles: ['paciente', 'medico', 'administrador'],
   menu: false,
-  montar(contenedor, { params, rol, sesion, usuario }) {
-    contenedor.addEventListener('click', (evento) => {
-      if (evento.target.closest('[data-accion="cancelar-cita"]')) solicitarCancelacion(params.id, { rol, usuario });
+  montar(contenedor, { params, rol }) {
+    let montado = true;
+    let cita = null;
+    let historialPrevio = [];
+
+    // Descarga la cita (y el historial previo si es médico) y la dibuja.
+    async function cargar() {
+      contenedor.innerHTML = renderizarCargando('Cargando la cita…');
+      try {
+        cita = await obtenerCita(params.id);
+        historialPrevio = rol === 'medico' ? await listarHistorialDePaciente(cita.pacienteId, 6) : [];
+      } catch (error) {
+        if (!montado) return;
+        const noAutorizada = error.estado === 403;
+        contenedor.innerHTML = error.estado === 404 || noAutorizada
+          ? renderizarNoDisponible(noAutorizada ? 'Sin acceso a esta cita' : 'Cita no encontrada', error.message)
+          : renderizarErrorDeCarga(error);
+        return;
+      }
+      if (montado) contenedor.innerHTML = renderizarDetalle(cita, rol, historialPrevio);
+    }
+
+    contenedor.addEventListener('click', async (evento) => {
+      if (!evento.target.closest('[data-accion="cancelar-cita"]')) return;
+      if (await solicitarCancelacion(params.id) && montado) cargar();
     });
 
-    const renderizar = () => {
-      const cita = params.id ? obtenerCitaDetallada(params.id) : null;
-      if (!cita) {
-        contenedor.innerHTML = renderizarNoDisponible('Cita no encontrada', `No existe una cita con el código ${params.id ?? ''}.`);
-        return;
-      }
-      if (!puedeVerCita(cita, sesion)) {
-        contenedor.innerHTML = renderizarNoDisponible('Sin acceso a esta cita', `La cita del ${formatearFecha(cita.fecha)} no pertenece al perfil activo.`);
-        return;
-      }
-      contenedor.innerHTML = renderizarDetalle(cita, rol);
+    cargar();
+    return () => {
+      montado = false;
     };
-    renderizar();
-    return storage.suscribir(renderizar);
   },
 };

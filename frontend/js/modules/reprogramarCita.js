@@ -1,18 +1,7 @@
-import * as storage from '../core/storage.js';
-import {
-  ErrorDeDominio,
-  ESTADOS_PAGO,
-  esHorarioReservable,
-  listarMedicos,
-  obtenerCitaDetallada,
-  obtenerMedico,
-} from '../core/dominio.js';
-import {
-  c_registrarReprogramacion,
-  c_validarReprogramacion,
-} from '../core/controlesCita.js';
+import { esHorarioReservable, tienePagoPendiente, validarReprogramacion } from '../core/dominio.js';
 import { formatearDiaCorto, formatearFecha, formatearFechaLarga, formatearMomento } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
+import { listarHorarios, listarMedicos, obtenerCita, reprogramarCita } from '../core/servicios.js';
 import {
   abrirModal,
   escaparHtml,
@@ -20,26 +9,28 @@ import {
   mostrarToast,
   renderizarAviso,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarVacio,
 } from '../core/ui.js';
 
 const ID_MODULO = 'reprogramar-cita';
 const LIMITE_FECHAS = 8;
 
-function listarHorariosNuevos(medicoId, cita) {
-  return storage
-    .filtrar('horarios', (horario) => horario.medicoId === medicoId && horario.fecha > cita.fecha)
-    .filter(esHorarioReservable)
-    .sort((a, b) => `${a.fecha}${a.hora}`.localeCompare(`${b.fecha}${b.hora}`));
+// Deja solo los horarios libres posteriores a la fecha actual de la cita.
+function filtrarHorariosNuevos(horarios, cita) {
+  return horarios.filter((horario) => horario.fecha > cita.fecha && esHorarioReservable(horario));
 }
 
+// Agrupa los horarios por fecha.
 function agruparPorFecha(horarios) {
   return horarios.reduce((grupos, horario) => grupos.set(horario.fecha, [...(grupos.get(horario.fecha) ?? []), horario]), new Map());
 }
 
-function c_mostrarConfirmacion(cita) {
-  const pagoPendiente = cita.pago?.estado === ESTADOS_PAGO.PENDIENTE;
+// Muestra el resumen de la reprogramación realizada.
+function mostrarConfirmacion(cita) {
+  const pagoPendiente = tienePagoPendiente(cita);
   return abrirModal({
     titulo: 'Cita reprogramada',
     contenido: `
@@ -58,12 +49,12 @@ function c_mostrarConfirmacion(cita) {
   });
 }
 
-function renderizarSelectorDeMedico(cita, medicoId) {
-  const medicos = listarMedicos().filter((medico) => medico.especialidadId === cita.especialidadId);
+// Dibuja los médicos de la misma especialidad.
+function renderizarSelectorDeMedico(medicos, medicoId) {
   return `
     <div class="rejilla-medicos">
       ${medicos.map((medico) => `
-        <button class="tarjeta-medico${medico.id === medicoId ? ' tarjeta-medico--seleccionada' : ''}" type="button" data-accion="elegir-medico" data-medico="${escaparHtml(medico.id)}" aria-pressed="${medico.id === medicoId}">
+        <button class="tarjeta-medico${medico.id === medicoId ? ' tarjeta-medico--seleccionada' : ''}" type="button" data-accion="elegir-medico" data-medico="${medico.id}" aria-pressed="${medico.id === medicoId}">
           ${renderizarAvatarMedico(medico, 'tarjeta')}
           <span class="tarjeta-medico__cuerpo">
             <span class="tarjeta-medico__especialidad">${escaparHtml(medico.especialidad?.nombre ?? '')}</span>
@@ -75,6 +66,7 @@ function renderizarSelectorDeMedico(cita, medicoId) {
     </div>`;
 }
 
+// Dibuja las fechas con horarios libres.
 function renderizarFechas(grupos, estado) {
   if (!grupos.size) {
     return renderizarVacio({ iconoVacio: 'calendario', titulo: 'Sin horarios disponibles', mensaje: 'Este médico no tiene horarios libres posteriores a la fecha actual de tu cita. Elige otro médico.' });
@@ -91,6 +83,7 @@ function renderizarFechas(grupos, estado) {
     </ul>`;
 }
 
+// Dibuja los horarios libres de la fecha elegida.
 function renderizarHorarios(grupos, estado) {
   if (!estado.fecha) return '<p class="agenda-reserva__sugerencia">Selecciona primero una fecha.</p>';
   return `
@@ -103,9 +96,9 @@ function renderizarHorarios(grupos, estado) {
     </div>`;
 }
 
-function renderizarComparacion(cita, horarioNuevo) {
+// Dibuja la cita actual frente a la nueva programación.
+function renderizarComparacion(cita, horarioNuevo, medicoNuevo) {
   if (!horarioNuevo) return '';
-  const medicoNuevo = obtenerMedico(horarioNuevo.medicoId);
   return `
     <h2 class="panel__titulo panel__titulo--separado">Confirma los nuevos datos</h2>
     <div class="comparacion comparacion--doble">
@@ -115,10 +108,13 @@ function renderizarComparacion(cita, horarioNuevo) {
     </div>`;
 }
 
+// Arma la pantalla completa de reprogramación con los datos cargados.
 function renderizarInterfaz(estado) {
-  const cita = obtenerCitaDetallada(estado.citaId);
-  const grupos = agruparPorFecha(listarHorariosNuevos(estado.medicoId, cita));
-  const horarioNuevo = estado.horarioId ? storage.obtenerPorId('horarios', estado.horarioId) : null;
+  const { cita } = estado;
+  const horariosNuevos = filtrarHorariosNuevos(estado.horarios, cita);
+  const grupos = agruparPorFecha(horariosNuevos);
+  const horarioNuevo = horariosNuevos.find((horario) => horario.id === estado.horarioId) ?? null;
+  const medicoNuevo = estado.medicos.find((medico) => medico.id === estado.medicoId);
   return `
     ${renderizarEncabezado({
     titulo: 'Reprogramar cita',
@@ -128,12 +124,12 @@ function renderizarInterfaz(estado) {
       ${renderizarAviso({ tipo: 'info', titulo: 'Regla de reprogramación', mensaje: `Solo puede hacerse una vez. La nueva fecha debe ser posterior al ${formatearFecha(cita.fecha)}. Si el pago está pendiente, su límite se recalculará.` })}
       ${estado.error ? renderizarAviso({ tipo: 'peligro', titulo: 'Horario no disponible', mensaje: estado.error }) : ''}
       <h2 class="panel__titulo panel__titulo--separado">1. Selecciona un médico</h2>
-      ${renderizarSelectorDeMedico(cita, estado.medicoId)}
+      ${renderizarSelectorDeMedico(estado.medicos, estado.medicoId)}
       <h2 class="panel__titulo panel__titulo--separado">2. Consulta disponibilidad</h2>
-      ${renderizarFechas(grupos, estado)}
+      ${estado.cargandoHorarios ? renderizarCargando('Consultando agenda…') : renderizarFechas(grupos, estado)}
       <h2 class="panel__titulo panel__titulo--separado">3. Selecciona un horario</h2>
       ${renderizarHorarios(grupos, estado)}
-      ${renderizarComparacion(cita, horarioNuevo)}
+      ${renderizarComparacion(cita, horarioNuevo, medicoNuevo)}
       <div class="acciones-paso">
         <a class="boton boton--secundario" href="${construirHash('detalle-cita', { id: cita.id })}">Cancelar proceso</a>
         <button class="boton boton--primario" type="button" data-accion="reprogramar"${horarioNuevo ? '' : ' disabled'}>${icono('reprogramar')}Confirmar reprogramación</button>
@@ -148,46 +144,58 @@ export default {
   roles: ['paciente'],
   seccion: 'Citas',
   menu: false,
-  montar(contenedor, { usuario, params, navegar }) {
-    const citaId = params.cita ?? null;
-    const { cita, reglas, valida } = c_validarReprogramacion(citaId);
+  montar(contenedor, { params, navegar }) {
+    let montado = true;
+    let estado = null;
 
-    if (!cita || cita.pacienteId !== usuario.id) {
-      mostrarToast('Selecciona una cita desde «Mis citas» para reprogramarla.', 'info');
-      navegar('inicio');
-      return null;
-    }
-    if (!valida) {
-      const motivo = reglas.find((regla) => !regla.cumple)?.texto ?? 'La cita no admite reprogramación.';
-      mostrarToast(`No se puede reprogramar: ${motivo.toLowerCase()}.`, 'error');
-      navegar('detalle-cita', { id: cita.id });
-      return null;
-    }
-
-    const estado = { citaId, medicoId: cita.medicoId, fecha: null, horarioId: null, error: '' };
-
+    // Dibuja la pantalla con el estado actual.
     function renderizar() {
       contenedor.innerHTML = renderizarInterfaz(estado);
     }
 
-    function confirmarReprogramacion() {
+    // Pide al servidor los horarios del médico elegido.
+    async function cargarHorarios() {
+      estado.cargandoHorarios = true;
+      renderizar();
       try {
-        const citaActualizada = c_registrarReprogramacion({ citaId, horarioId: estado.horarioId, actor: usuario.nombre });
-        navegar('detalle-cita', { id: citaId });
-        c_mostrarConfirmacion(citaActualizada);
+        estado.horarios = await listarHorarios(estado.medicoId, { soloDisponibles: true });
       } catch (error) {
-        if (!(error instanceof ErrorDeDominio)) throw error;
+        estado.horarios = [];
+        estado.error = error.message;
+      }
+      estado.cargandoHorarios = false;
+      if (montado) renderizar();
+    }
+
+    // Envía la reprogramación a POST /citas/:id/reprogramar.
+    async function confirmarReprogramacion() {
+      try {
+        const citaActualizada = await reprogramarCita(estado.cita.id, estado.horarioId);
+        navegar('detalle-cita', { id: estado.cita.id });
+        mostrarConfirmacion(citaActualizada);
+      } catch (error) {
+        if (!montado) return;
         estado.error = error.message;
         estado.horarioId = null;
-        renderizar();
         mostrarToast(error.message, 'error');
+        if (error.codigo === 'horario-no-disponible') cargarHorarios();
+        else renderizar();
       }
     }
 
     const acciones = {
-      'elegir-medico': (elemento) => Object.assign(estado, { medicoId: elemento.dataset.medico, fecha: null, horarioId: null, error: '' }),
-      'elegir-fecha': (elemento) => Object.assign(estado, { fecha: elemento.dataset.fecha, horarioId: null, error: '' }),
-      'elegir-horario': (elemento) => Object.assign(estado, { horarioId: elemento.dataset.horario, error: '' }),
+      'elegir-medico': (elemento) => {
+        Object.assign(estado, { medicoId: Number(elemento.dataset.medico), fecha: null, horarioId: null, error: '' });
+        cargarHorarios();
+      },
+      'elegir-fecha': (elemento) => {
+        Object.assign(estado, { fecha: elemento.dataset.fecha, horarioId: null, error: '' });
+        renderizar();
+      },
+      'elegir-horario': (elemento) => {
+        Object.assign(estado, { horarioId: Number(elemento.dataset.horario), error: '' });
+        renderizar();
+      },
     };
 
     contenedor.addEventListener('click', (evento) => {
@@ -197,13 +205,41 @@ export default {
         confirmarReprogramacion();
         return;
       }
-      if (acciones[elemento.dataset.accion]) {
-        acciones[elemento.dataset.accion](elemento);
-        renderizar();
-      }
+      acciones[elemento.dataset.accion]?.(elemento);
     });
 
-    renderizar();
-    return null;
+    // Carga la cita y los médicos de su especialidad; valida las reglas antes de mostrar nada.
+    async function iniciar() {
+      contenedor.innerHTML = renderizarCargando('Cargando la cita…');
+      let cita;
+      let medicos;
+      try {
+        cita = await obtenerCita(params.cita);
+        medicos = (await listarMedicos()).filter((medico) => medico.especialidadId === cita.especialidadId);
+      } catch (error) {
+        if (!montado) return;
+        if (error.estado === 404 || error.estado === 403 || !params.cita) {
+          mostrarToast('Selecciona una cita desde «Mis citas» para reprogramarla.', 'info');
+          navegar('inicio');
+        } else {
+          contenedor.innerHTML = renderizarErrorDeCarga(error);
+        }
+        return;
+      }
+      if (!montado) return;
+      const incumplida = validarReprogramacion(cita).find((regla) => !regla.cumple);
+      if (incumplida) {
+        mostrarToast(`No se puede reprogramar: ${incumplida.texto.toLowerCase()}.`, 'error');
+        navegar('detalle-cita', { id: cita.id });
+        return;
+      }
+      estado = { cita, medicos, medicoId: cita.medicoId, horarios: [], fecha: null, horarioId: null, error: '', cargandoHorarios: false };
+      cargarHorarios();
+    }
+
+    iniciar();
+    return () => {
+      montado = false;
+    };
   },
 };

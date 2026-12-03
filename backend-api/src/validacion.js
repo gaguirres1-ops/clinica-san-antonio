@@ -8,6 +8,7 @@ const MAXIMO_ENTERO = 2_147_483_647;
 export const LONGITUD_MINIMA_CONTRASENA = 8;
 export const LONGITUD_MAXIMA_CONTRASENA = 64;
 
+// Exige que el cuerpo sea un objeto JSON.
 export function exigirObjeto(cuerpo) {
   if (cuerpo === null || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) {
     throw errorDeValidacion('El cuerpo de la solicitud debe ser un objeto JSON.');
@@ -15,6 +16,7 @@ export function exigirObjeto(cuerpo) {
   return cuerpo;
 }
 
+// Valida un texto (obligatorio, mínimo y máximo).
 export function texto(valor, { campo, etiqueta = campo, minimo = 1, maximo, opcional = false }) {
   if (valor === undefined || valor === null || (typeof valor === 'string' && valor.trim() === '')) {
     if (opcional) return null;
@@ -27,6 +29,7 @@ export function texto(valor, { campo, etiqueta = campo, minimo = 1, maximo, opci
   return limpio;
 }
 
+// Valida un número entero.
 export function entero(valor, { campo, etiqueta = campo, opcional = false }) {
   if (valor === undefined || valor === null || valor === '') {
     if (opcional) return null;
@@ -39,10 +42,12 @@ export function entero(valor, { campo, etiqueta = campo, opcional = false }) {
   return numero;
 }
 
+// Valida el id numérico de la ruta.
 export function idDeRuta(valor, campo = 'id') {
   return entero(valor, { campo, etiqueta: 'El identificador' });
 }
 
+// Valida una fecha AAAA-MM-DD.
 export function fechaIso(valor, { campo, etiqueta = campo, opcional = false }) {
   if (valor === undefined || valor === null || valor === '') {
     if (opcional) return null;
@@ -59,6 +64,7 @@ export function fechaIso(valor, { campo, etiqueta = campo, opcional = false }) {
   return valor;
 }
 
+// Valida una hora HH:MM.
 export function hora(valor, { campo, etiqueta = campo }) {
   if (typeof valor !== 'string' || !PATRON_HORA.test(valor)) {
     throw errorDeValidacion(`${etiqueta} debe tener el formato HH:MM.`, campo);
@@ -66,24 +72,28 @@ export function hora(valor, { campo, etiqueta = campo }) {
   return valor;
 }
 
+// Valida un DNI de 8 dígitos.
 export function dni(valor, campo = 'dni') {
   const limpio = typeof valor === 'string' ? valor.trim() : '';
   if (!/^\d{8}$/.test(limpio)) throw errorDeValidacion('El DNI debe tener 8 dígitos.', campo);
   return limpio;
 }
 
+// Valida un celular de 9 dígitos que empieza con 9.
 export function telefono(valor, campo = 'telefono') {
   const limpio = typeof valor === 'string' ? valor.replace(/\s/g, '') : '';
   if (!/^9\d{8}$/.test(limpio)) throw errorDeValidacion('Ingresa un celular de 9 dígitos que empiece con 9.', campo);
   return limpio;
 }
 
+// Valida un correo electrónico.
 export function correo(valor, campo = 'correo') {
   const limpio = texto(valor, { campo, etiqueta: 'El correo', maximo: 80 }).toLowerCase();
   if (!PATRON_CORREO.test(limpio)) throw errorDeValidacion('Ingresa un correo válido.', campo);
   return limpio;
 }
 
+// Valida una contraseña nueva (8+ caracteres, letras y números).
 export function contrasenaNueva(valor, campo = 'contrasena') {
   if (typeof valor !== 'string' || valor.length < LONGITUD_MINIMA_CONTRASENA) {
     throw errorDeValidacion(`Usa al menos ${LONGITUD_MINIMA_CONTRASENA} caracteres.`, campo);
@@ -97,6 +107,7 @@ export function contrasenaNueva(valor, campo = 'contrasena') {
   return valor;
 }
 
+// Valida que el valor sea una de las opciones permitidas.
 export function opcionDeLista(valor, opciones, { campo, etiqueta = campo, opcional = false }) {
   if (valor === undefined || valor === null || valor === '') {
     if (opcional) return null;
@@ -106,10 +117,12 @@ export function opcionDeLista(valor, opciones, { campo, etiqueta = campo, opcion
   return valor;
 }
 
+// Convierte un parámetro de consulta en booleano.
 export function booleanoDeConsulta(valor) {
   return valor === 'true' || valor === '1';
 }
 
+// Lee límite y desplazamiento de la consulta.
 export function paginacion(consulta, { limitePorDefecto = 50, limiteMaximo = 200 } = {}) {
   const limite = consulta.limite === undefined ? limitePorDefecto : entero(consulta.limite, { campo: 'limite', etiqueta: 'El límite' });
   const desplazamiento = consulta.desplazamiento === undefined ? 0 : Number(consulta.desplazamiento);

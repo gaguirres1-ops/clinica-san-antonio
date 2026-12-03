@@ -1,20 +1,7 @@
-import * as storage from '../core/storage.js';
-import {
-  ErrorDeDominio,
-  esCitaActiva,
-  esCitaFutura,
-  esHorarioReservable,
-  liberarHorario,
-  listarCitas,
-  listarMedicos,
-  notificar,
-  obtenerCitaDetallada,
-  obtenerMedico,
-  ocuparHorario,
-  registrarEventoCita,
-} from '../core/dominio.js';
-import { formatearFecha, formatearFechaLarga } from '../core/fechas.js';
+import { esCitaActiva, esCitaFutura } from '../core/dominio.js';
+import { formatearFechaLarga } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
+import { listarCitas, listarMedicosCompatibles, obtenerCita, reasignarMedico } from '../core/servicios.js';
 import {
   confirmarAccion,
   escaparHtml,
@@ -22,7 +9,9 @@ import {
   mostrarToast,
   renderizarAviso,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarListaCitas,
   renderizarStepper,
   renderizarVacio,
@@ -34,73 +23,14 @@ const PASO_SELECCION = 0;
 const PASO_MEDICO = 1;
 const PASO_CONFIRMACION = 2;
 
+// Indica si la cita está activa y aún no ocurre, por lo que admite reasignación.
 function esCitaReasignable(cita) {
   return Boolean(cita) && esCitaActiva(cita) && esCitaFutura(cita);
 }
 
-function buscarHorarioEquivalente(medicoId, cita) {
-  return storage.buscar('horarios', (horario) => horario.medicoId === medicoId
-    && horario.fecha === cita.fecha
-    && horario.hora === cita.hora);
-}
-
-function listarMedicosCompatibles(cita) {
-  return listarMedicos()
-    .filter((medico) => medico.id !== cita.medicoId && medico.especialidadId === cita.especialidadId)
-    .filter((medico) => esHorarioReservable(buscarHorarioEquivalente(medico.id, cita)));
-}
-
-function reasignarCita({ citaId, medicoDestinoId, actor }) {
-  return storage.ejecutarTransaccion(() => {
-    const cita = obtenerCitaDetallada(citaId);
-    if (!esCitaReasignable(cita)) {
-      throw new ErrorDeDominio('La cita ya no admite reasignación.', 'cita-no-reasignable');
-    }
-    const destino = obtenerMedico(medicoDestinoId);
-    if (!destino?.activo || destino.especialidadId !== cita.especialidadId || destino.id === cita.medicoId) {
-      throw new ErrorDeDominio('El médico elegido no es compatible con esta cita.', 'medico-incompatible');
-    }
-    const horarioDestino = buscarHorarioEquivalente(destino.id, cita);
-    if (!horarioDestino) throw new ErrorDeDominio('El médico elegido no tiene ese horario.', 'horario-inexistente');
-
-    const medicoSaliente = cita.medico;
-    ocuparHorario(horarioDestino.id, citaId);
-    liberarHorario(cita.horarioId);
-    storage.actualizar('citas', citaId, {
-      medicoId: destino.id,
-      horarioId: horarioDestino.id,
-      consultorio: destino.consultorio,
-    });
-    registrarEventoCita(citaId, `Médico reasignado de ${medicoSaliente.nombre} a ${destino.nombre}.`, actor);
-
-    const fechaHora = `${formatearFecha(cita.fecha)} a las ${cita.hora}`;
-    notificar({
-      destinatarioRol: 'paciente',
-      destinatarioId: cita.pacienteId,
-      titulo: 'Cambio de médico',
-      mensaje: `Tu cita del ${fechaHora} ahora será atendida por ${destino.nombre}.`,
-      citaId,
-    });
-    notificar({
-      destinatarioRol: 'medico',
-      destinatarioId: medicoSaliente.id,
-      titulo: 'Cita reasignada',
-      mensaje: `La cita del ${fechaHora} fue transferida a ${destino.nombre}. Tu horario quedó libre.`,
-      citaId,
-    });
-    notificar({
-      destinatarioRol: 'medico',
-      destinatarioId: destino.id,
-      titulo: 'Nueva cita asignada',
-      mensaje: `Se te asignó la cita de ${cita.paciente.nombre} del ${fechaHora}.`,
-      citaId,
-    });
-    return { cita: obtenerCitaDetallada(citaId), medicoSaliente, medicoDestino: destino };
-  });
-}
-
+// Dibuja la lista de citas que se pueden reasignar.
 function renderizarPasoSeleccion(estado) {
-  const citas = listarCitas(esCitaReasignable);
+  const { citas } = estado;
   const aviso = estado.avisoSeleccion ? renderizarAviso({ tipo: 'alerta', mensaje: estado.avisoSeleccion }) : '';
   if (!citas.length) {
     return `<section class="panel">${aviso}${renderizarVacio({ iconoVacio: 'reasignar', titulo: 'No hay citas que puedan reasignarse' })}</section>`;
@@ -113,9 +43,10 @@ function renderizarPasoSeleccion(estado) {
     </section>`;
 }
 
+// Dibuja la tarjeta de un médico compatible.
 function renderizarTarjetaMedico(medico, seleccionado) {
   return `
-    <button class="tarjeta-medico${seleccionado ? ' tarjeta-medico--seleccionada' : ''}" type="button" data-accion="elegir-medico" data-medico="${escaparHtml(medico.id)}" aria-pressed="${seleccionado}">
+    <button class="tarjeta-medico${seleccionado ? ' tarjeta-medico--seleccionada' : ''}" type="button" data-accion="elegir-medico" data-medico="${medico.id}" aria-pressed="${seleccionado}">
       ${renderizarAvatarMedico(medico, 'tarjeta')}
       <span class="tarjeta-medico__cuerpo">
         <span class="tarjeta-medico__especialidad">${escaparHtml(medico.especialidad?.nombre ?? '')}</span>
@@ -127,9 +58,9 @@ function renderizarTarjetaMedico(medico, seleccionado) {
     </button>`;
 }
 
+// Dibuja los médicos compatibles con el horario de la cita.
 function renderizarPasoMedico(estado) {
-  const cita = obtenerCitaDetallada(estado.citaId);
-  const compatibles = listarMedicosCompatibles(cita);
+  const { cita, compatibles } = estado;
   return `
     <div class="reasignacion">
       <section class="panel">
@@ -155,6 +86,7 @@ function renderizarPasoMedico(estado) {
     </div>`;
 }
 
+// Dibuja el médico actual frente al nuevo.
 function renderizarComparacion(cita, medicoDestino) {
   return `
     <div class="comparacion">
@@ -164,6 +96,7 @@ function renderizarComparacion(cita, medicoDestino) {
     </div>`;
 }
 
+// Dibuja la confirmación de la reasignación.
 function renderizarPasoConfirmacion({ resultado }) {
   const { cita, medicoSaliente, medicoDestino } = resultado;
   return `
@@ -190,22 +123,20 @@ export default {
   roles: ['administrador'],
   seccion: 'Gestión',
   menu: false,
-  montar(contenedor, { usuario, params }) {
-    const citaSolicitada = params.cita ? obtenerCitaDetallada(params.cita) : null;
-    const citaValida = esCitaReasignable(citaSolicitada);
+  montar(contenedor, { params }) {
+    let montado = true;
     const estado = {
-      paso: citaValida ? PASO_MEDICO : PASO_SELECCION,
-      citaId: citaValida ? params.cita : null,
+      paso: PASO_SELECCION,
+      citas: [],
+      cita: null,
+      compatibles: [],
       medicoDestinoId: null,
       resultado: null,
-      avisoSeleccion: params.cita && !citaValida ? 'La cita elegida no admite reasignación.' : '',
+      avisoSeleccion: '',
     };
 
+    // Dibuja el paso actual del asistente.
     function renderizar() {
-      if (estado.paso === PASO_MEDICO && !esCitaReasignable(obtenerCitaDetallada(estado.citaId))) {
-        estado.paso = PASO_SELECCION;
-        estado.citaId = null;
-      }
       const contenidoPorPaso = {
         [PASO_SELECCION]: () => renderizarPasoSeleccion(estado),
         [PASO_MEDICO]: () => renderizarPasoMedico(estado),
@@ -217,27 +148,54 @@ export default {
         ${contenidoPorPaso[estado.paso]()}`;
     }
 
+    // Carga las citas activas futuras para elegir una.
+    async function cargarSeleccion(aviso = '') {
+      contenedor.innerHTML = renderizarCargando('Cargando citas activas…');
+      try {
+        const citas = await listarCitas({ activas: true, futuras: true });
+        Object.assign(estado, { paso: PASO_SELECCION, citas: citas.filter(esCitaReasignable), cita: null, avisoSeleccion: aviso });
+        if (montado) renderizar();
+      } catch (error) {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      }
+    }
+
+    // Carga la cita elegida y los médicos compatibles con su horario.
+    async function cargarMedicos(citaId) {
+      contenedor.innerHTML = renderizarCargando('Buscando médicos disponibles…');
+      try {
+        const cita = await obtenerCita(citaId);
+        if (!esCitaReasignable(cita)) {
+          cargarSeleccion('La cita elegida no admite reasignación.');
+          return;
+        }
+        const compatibles = await listarMedicosCompatibles(citaId);
+        Object.assign(estado, { paso: PASO_MEDICO, cita, compatibles, medicoDestinoId: null });
+        if (montado) renderizar();
+      } catch (error) {
+        cargarSeleccion(error.message);
+      }
+    }
+
+    // Pide confirmación y envía la reasignación a POST /citas/:id/reasignar.
     async function confirmarReasignacion() {
-      const cita = obtenerCitaDetallada(estado.citaId);
-      const medicoDestino = obtenerMedico(estado.medicoDestinoId);
+      const medicoDestino = estado.compatibles.find((medico) => medico.id === estado.medicoDestinoId);
       const confirmado = await confirmarAccion({
         titulo: 'Confirmar reasignación',
         mensaje: 'Se conservarán la fecha, la hora y la especialidad. Se notificará al paciente y a ambos médicos.',
-        detalle: renderizarComparacion(cita, medicoDestino),
+        detalle: renderizarComparacion(estado.cita, medicoDestino),
         textoConfirmar: 'Confirmar reasignación',
       });
       if (!confirmado) return;
 
       try {
-        estado.resultado = reasignarCita({ citaId: estado.citaId, medicoDestinoId: estado.medicoDestinoId, actor: usuario.nombre });
+        estado.resultado = await reasignarMedico(estado.cita.id, estado.medicoDestinoId);
         estado.paso = PASO_CONFIRMACION;
         renderizar();
         contenedor.querySelector('[data-titulo-paso]')?.focus();
       } catch (error) {
-        if (!(error instanceof ErrorDeDominio)) throw error;
         mostrarToast(error.message, 'error');
-        estado.medicoDestinoId = null;
-        renderizar();
+        cargarMedicos(estado.cita.id);
       }
     }
 
@@ -245,16 +203,18 @@ export default {
       const elemento = evento.target.closest('[data-accion]');
       if (!elemento || elemento.disabled) return;
       if (elemento.dataset.accion === 'elegir-medico') {
-        estado.medicoDestinoId = elemento.dataset.medico;
+        estado.medicoDestinoId = Number(elemento.dataset.medico);
         renderizar();
         contenedor.querySelector('.tarjeta-medico--seleccionada')?.focus();
       }
       if (elemento.dataset.accion === 'reasignar') confirmarReasignacion();
     });
 
-    renderizar();
-    return storage.suscribir(() => {
-      if (estado.paso !== PASO_CONFIRMACION) renderizar();
-    });
+    if (params.cita) cargarMedicos(params.cita);
+    else cargarSeleccion();
+
+    return () => {
+      montado = false;
+    };
   },
 };

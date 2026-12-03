@@ -1,37 +1,24 @@
-import * as storage from '../core/storage.js';
 import {
-  ESTADOS_CITA,
-  ESTADOS_HORARIO,
   ESTADOS_PAGO,
-  ErrorDeDominio,
   HORAS_LIMITE_PAGO,
+  codigoCita,
   disponibilidadPorFecha,
-  esCitaActiva,
   esHorarioReservable,
-  horariosDelMedico,
-  listarEspecialidades,
-  listarMedicos,
   normalizarTexto,
-  notificar,
-  obtenerMedico,
-  obtenerPaciente,
-  ocuparHorario,
   proximaFechaDisponible,
 } from '../core/dominio.js';
 import {
   aISO,
   aMinutos,
-  ahoraISO,
-  combinarFechaHora,
   desdeISO,
   formatearFecha,
   formatearFechaLarga,
   formatearMesAnio,
   formatearMomento,
   hoyISO,
-  sumarMinutos,
 } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
+import { listarEspecialidades, listarHorarios, listarMedicos, reservarCita } from '../core/servicios.js';
 import {
   escaparHtml,
   formatearMoneda,
@@ -40,7 +27,9 @@ import {
   mostrarToast,
   renderizarAviso,
   renderizarAvatarMedico,
+  renderizarCargando,
   renderizarEncabezado,
+  renderizarErrorDeCarga,
   renderizarStepper,
   renderizarVacio,
 } from '../core/ui.js';
@@ -49,7 +38,7 @@ const PASOS = ['Médico', 'Fecha y horario', 'Pago', 'Confirmación'];
 const TITULOS_DE_PASO = ['Selecciona un médico', 'Selecciona fecha y horario', 'Realiza el pago'];
 const SUBTITULOS_DE_PASO = [
   'Busca por nombre o filtra por especialidad y elige con quién deseas atenderte.',
-  'Elige un día con horarios libres y luego el horario de tu preferencia.',
+  'Elige un día con horarios libres, el horario de tu preferencia y cuéntanos el motivo de la consulta.',
   'Elige un método de pago. Si prefieres, puedes pagar después, dentro del plazo.',
 ];
 const PASO_MEDICO = 0;
@@ -80,134 +69,44 @@ export const CAMPOS_POR_METODO = {
 export const TERMINACION_DE_TARJETA_RECHAZADA = '0002';
 const DIAS_DE_LA_SEMANA = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const LIMITE_MOTIVO = 250;
-const MINUTOS_MINIMOS_PARA_PAGAR = 30;
-const MINUTOS_ANTES_DE_LA_CITA = 60;
 const INICIO_TURNO_TARDE = aMinutos('13:00');
-const DEMORA_DE_CONFIRMACION_MS = 500;
 
+// Crea el estado limpio del asistente de reserva.
 function crearEstadoInicial() {
   return {
     paso: PASO_MEDICO,
+    especialidades: [],
+    medicos: [],
     busqueda: '',
     especialidadId: 'todas',
     medicoId: null,
+    horarios: [],
+    cargandoHorarios: false,
     fecha: null,
     mesVisible: null,
     horarioId: null,
     motivo: '',
     procesando: false,
     error: '',
-    citaCreadaId: null,
+    citaCreada: null,
     metodoPago: 'tarjeta',
     pago: {},
     erroresPago: {},
   };
 }
 
+// Devuelve el año y el mes de una fecha ISO.
 function mesDeFecha(fechaIso) {
   const fecha = desdeISO(fechaIso ?? hoyISO());
   return { anio: fecha.getFullYear(), mes: fecha.getMonth() };
 }
 
+// Compara dos meses (negativo si el primero es anterior).
 function compararMes(a, b) {
   return a.anio * 12 + a.mes - (b.anio * 12 + b.mes);
 }
 
-function calcularFechaLimitePago(fecha, hora) {
-  const ahora = new Date();
-  const limiteGeneral = sumarMinutos(ahora, HORAS_LIMITE_PAGO * 60);
-  const limiteAntesDeLaCita = sumarMinutos(combinarFechaHora(fecha, hora), -MINUTOS_ANTES_DE_LA_CITA);
-  const limiteMinimo = sumarMinutos(ahora, MINUTOS_MINIMOS_PARA_PAGAR);
-  const limite = Math.max(limiteMinimo.getTime(), Math.min(limiteGeneral.getTime(), limiteAntesDeLaCita.getTime()));
-  return new Date(limite).toISOString();
-}
-
-export function generarTransaccion() {
-  return `TX-${Math.random().toString(16).slice(2, 10).toUpperCase()}`;
-}
-
-function registrarReserva({ pacienteId, horarioId, motivo, metodoPago = null }) {
-  return storage.ejecutarTransaccion(() => {
-    const horario = storage.obtenerPorId('horarios', horarioId);
-    if (!esHorarioReservable(horario)) {
-      throw new ErrorDeDominio('El horario que elegiste acaba de ser reservado por otro paciente. Elige otro horario.', 'horario-no-disponible');
-    }
-
-    const medico = obtenerMedico(horario.medicoId);
-    const paciente = obtenerPaciente(pacienteId);
-    if (!medico?.activo) throw new ErrorDeDominio('El médico seleccionado ya no atiende citas.', 'medico-inactivo');
-
-    const cruce = storage.buscar('citas', (cita) => cita.pacienteId === pacienteId
-      && cita.fecha === horario.fecha
-      && cita.hora === horario.hora
-      && esCitaActiva(cita));
-    if (cruce) {
-      throw new ErrorDeDominio(`Ya tienes la cita ${cruce.id} el ${formatearFecha(horario.fecha)} a las ${horario.hora}.`, 'cruce-de-horario');
-    }
-
-    const registradaEn = ahoraISO();
-    const pagado = Boolean(metodoPago);
-    const etiquetaMetodo = METODOS_DE_PAGO.find((metodo) => metodo.id === metodoPago)?.etiqueta ?? null;
-    const fechaLimite = calcularFechaLimitePago(horario.fecha, horario.hora);
-    const cita = storage.insertar('citas', {
-      pacienteId,
-      medicoId: medico.id,
-      especialidadId: medico.especialidadId,
-      horarioId: horario.id,
-      fecha: horario.fecha,
-      hora: horario.hora,
-      consultorio: medico.consultorio,
-      motivo: motivo.trim(),
-      estado: pagado ? ESTADOS_CITA.CONFIRMADA : ESTADOS_CITA.PENDIENTE_PAGO,
-      creadaEn: registradaEn,
-      eventos: [
-        { fecha: registradaEn, descripcion: 'Cita registrada desde el portal del paciente.', actor: paciente.nombre },
-        ...(pagado ? [{ fecha: registradaEn, descripcion: `Pago confirmado con ${etiquetaMetodo}. Estado: Confirmada.`, actor: 'Caja virtual' }] : []),
-      ],
-    });
-
-    ocuparHorario(horario.id, cita.id);
-
-    storage.insertar('pagos', {
-      citaId: cita.id,
-      pacienteId,
-      monto: medico.tarifa,
-      moneda: 'PEN',
-      metodo: etiquetaMetodo,
-      estado: pagado ? ESTADOS_PAGO.PAGADO : ESTADOS_PAGO.PENDIENTE,
-      fechaLimite,
-      fechaPago: pagado ? registradaEn : null,
-      transaccion: pagado ? generarTransaccion() : null,
-    });
-
-    const cuando = `${formatearFechaLarga(horario.fecha)} a las ${horario.hora}`;
-    notificar({
-      destinatarioRol: 'paciente',
-      destinatarioId: pacienteId,
-      citaId: cita.id,
-      titulo: pagado ? 'Cita confirmada' : 'Cita registrada · Pendiente de pago',
-      mensaje: pagado
-        ? `Tu pago fue aprobado y tu cita con ${medico.nombre} el ${cuando} quedó confirmada.`
-        : `Tu cita con ${medico.nombre} el ${cuando} fue registrada. Realiza el pago antes del ${formatearMomento(fechaLimite)}.`,
-    });
-    notificar({
-      destinatarioRol: 'medico',
-      destinatarioId: medico.id,
-      citaId: cita.id,
-      titulo: 'Nueva cita agendada',
-      mensaje: `${paciente.nombre} reservó una cita para el ${cuando}.`,
-    });
-    notificar({
-      destinatarioRol: 'administrador',
-      citaId: cita.id,
-      titulo: pagado ? 'Nueva reserva confirmada' : 'Nueva reserva pendiente de pago',
-      mensaje: `${cita.id} · ${paciente.nombre} con ${medico.nombre} (${medico.especialidad?.nombre ?? ''}).`,
-    });
-
-    return cita;
-  });
-}
-
+// Filtra los médicos por texto y especialidad.
 function filtrarMedicos(medicos, { busqueda, especialidadId }) {
   const termino = normalizarTexto(busqueda);
   return medicos.filter((medico) => {
@@ -219,11 +118,9 @@ function filtrarMedicos(medicos, { busqueda, especialidadId }) {
   });
 }
 
+// Dibuja la tarjeta de un médico para reservar.
 function renderizarTarjetaMedico(medico, seleccionado) {
-  const hayDisponibilidad = Boolean(proximaFechaDisponible(medico.id));
-  const accion = hayDisponibilidad
-    ? `<button class="boton boton--suave boton--pequeno tarjeta-medico__consultar" type="button" data-accion="consultar-disponibilidad" data-id="${escaparHtml(medico.id)}">${icono('calendario')}Consultar disponibilidad</button>`
-    : `<span class="tarjeta-medico__disponibilidad tarjeta-medico__disponibilidad--agotada">${icono('alerta')}Sin horarios disponibles</span>`;
+  const accion = `<button class="boton boton--suave boton--pequeno tarjeta-medico__consultar" type="button" data-accion="consultar-disponibilidad" data-id="${medico.id}">${icono('calendario')}Consultar disponibilidad</button>`;
   return `
     <article class="tarjeta-medico${seleccionado ? ' tarjeta-medico--seleccionada' : ''}">
       ${renderizarAvatarMedico(medico, 'grande')}
@@ -236,8 +133,9 @@ function renderizarTarjetaMedico(medico, seleccionado) {
     </article>`;
 }
 
+// Dibuja los médicos que coinciden con el filtro.
 function renderizarListaMedicos(estado) {
-  const medicos = filtrarMedicos(listarMedicos(), estado);
+  const medicos = filtrarMedicos(estado.medicos, estado);
   if (!medicos.length) {
     return renderizarVacio({
       iconoVacio: 'buscar',
@@ -248,8 +146,9 @@ function renderizarListaMedicos(estado) {
   return medicos.map((medico) => renderizarTarjetaMedico(medico, medico.id === estado.medicoId)).join('');
 }
 
+// Dibuja el paso 1: búsqueda y elección de médico.
 function renderizarPasoMedico(estado) {
-  const especialidades = [{ id: 'todas', nombre: 'Todas' }, ...listarEspecialidades()];
+  const especialidades = [{ id: 'todas', nombre: 'Todas' }, ...estado.especialidades];
   return `
     <label class="buscador">
       <span class="solo-lector">Buscar médico o especialidad</span>
@@ -258,13 +157,14 @@ function renderizarPasoMedico(estado) {
     </label>
     <div class="pastillas" role="group" aria-label="Filtrar por especialidad">
       ${especialidades.map((especialidad) => `
-        <button class="pastilla" type="button" data-accion="filtrar-especialidad" data-id="${escaparHtml(especialidad.id)}" aria-pressed="${especialidad.id === estado.especialidadId}">
+        <button class="pastilla" type="button" data-accion="filtrar-especialidad" data-id="${especialidad.id}" aria-pressed="${especialidad.id === estado.especialidadId}">
           ${escaparHtml(especialidad.nombre)}
         </button>`).join('')}
     </div>
     <div class="rejilla-medicos" data-region="lista-medicos">${renderizarListaMedicos(estado)}</div>`;
 }
 
+// Dibuja el médico elegido con el botón «Cambiar».
 function renderizarMedicoElegido(medico) {
   return `
     <div class="medico-elegido">
@@ -277,6 +177,7 @@ function renderizarMedicoElegido(medico) {
     </div>`;
 }
 
+// Dibuja el calendario con los días libres.
 function renderizarCalendario(estado, disponibilidad) {
   const { anio, mes } = estado.mesVisible;
   const desfase = (new Date(anio, mes, 1).getDay() + 6) % 7;
@@ -314,17 +215,19 @@ function renderizarCalendario(estado, disponibilidad) {
     </div>`;
 }
 
+// Dibuja una franja horaria (libre u ocupada).
 function renderizarFranja(horario, seleccionado) {
   const reservable = esHorarioReservable(horario);
-  const motivoNoDisponible = horario.estado === ESTADOS_HORARIO.OCUPADO ? 'Ocupado' : horario.estado === ESTADOS_HORARIO.BLOQUEADO ? 'No disponible' : 'Hora pasada';
+  const motivoNoDisponible = { ocupado: 'Ocupado', bloqueado: 'No disponible' }[horario.estado] ?? 'Hora pasada';
   return `
-    <button class="franja${reservable ? '' : ' franja--no-disponible'}" type="button" data-accion="elegir-horario" data-id="${escaparHtml(horario.id)}"
+    <button class="franja${reservable ? '' : ' franja--no-disponible'}" type="button" data-accion="elegir-horario" data-id="${horario.id}"
       aria-pressed="${seleccionado}" ${reservable ? '' : 'disabled'} aria-label="${escaparHtml(`${horario.hora}, ${reservable ? 'disponible' : motivoNoDisponible.toLowerCase()}`)}">
       <span class="franja__hora">${escaparHtml(horario.hora)}</span>
       <small class="franja__estado">${reservable ? `${horario.duracionMinutos} min` : motivoNoDisponible}</small>
     </button>`;
 }
 
+// Dibuja las franjas de la mañana o de la tarde.
 function renderizarGrupoDeFranjas(titulo, iconoGrupo, horarios, estado) {
   if (!horarios.length) return '';
   const libres = horarios.filter(esHorarioReservable).length;
@@ -335,11 +238,12 @@ function renderizarGrupoDeFranjas(titulo, iconoGrupo, horarios, estado) {
     </section>`;
 }
 
+// Dibuja los horarios del día elegido.
 function renderizarHorariosDelDia(estado, medico) {
   if (!estado.fecha) {
     return `<p class="agenda-reserva__sugerencia">${icono('calendario')}Elige una fecha para ver los horarios</p>`;
   }
-  const horarios = horariosDelMedico(medico.id, estado.fecha);
+  const horarios = estado.horarios.filter((horario) => horario.fecha === estado.fecha);
   const manana = horarios.filter((horario) => aMinutos(horario.hora) < INICIO_TURNO_TARDE);
   const tarde = horarios.filter((horario) => aMinutos(horario.hora) >= INICIO_TURNO_TARDE);
   return `
@@ -349,8 +253,9 @@ function renderizarHorariosDelDia(estado, medico) {
     </div>`;
 }
 
+// Dibuja el paso 2: fecha, horario y motivo.
 function renderizarPasoFechaYHorario(estado, medico) {
-  const disponibilidad = disponibilidadPorFecha(medico.id);
+  const disponibilidad = disponibilidadPorFecha(estado.horarios);
   return `
     ${renderizarMedicoElegido(medico)}
     <div class="agenda-reserva">
@@ -364,12 +269,13 @@ function renderizarPasoFechaYHorario(estado, medico) {
       </div>
     </div>
     <div class="campo campo--motivo">
-      <label class="campo__etiqueta" for="motivoConsulta">Motivo de consulta <span class="campo__opcional">(opcional)</span></label>
-      <textarea class="entrada" id="motivoConsulta" data-campo="motivo" maxlength="${LIMITE_MOTIVO}" placeholder="Describe brevemente tus síntomas o el motivo de la consulta">${escaparHtml(estado.motivo)}</textarea>
-      <span class="campo__ayuda"><span>Ayuda al médico a preparar tu atención.</span><span data-region="contador-motivo">${estado.motivo.length}/${LIMITE_MOTIVO}</span></span>
+      <label class="campo__etiqueta" for="motivoConsulta">Motivo de consulta</label>
+      <textarea class="entrada" id="motivoConsulta" data-campo="motivo" required maxlength="${LIMITE_MOTIVO}" placeholder="Describe brevemente tus síntomas o el motivo de la consulta">${escaparHtml(estado.motivo)}</textarea>
+      <span class="campo__ayuda"><span>Obligatorio. Ayuda al médico a preparar tu atención.</span><span data-region="contador-motivo">${estado.motivo.length}/${LIMITE_MOTIVO}</span></span>
     </div>`;
 }
 
+// Dibuja un campo del formulario de pago.
 export function renderizarCampoPago(definicion, estado) {
   const { campo, etiqueta, placeholder, longitud, teclado = 'numeric', completo = false } = definicion;
   const error = estado.erroresPago[campo];
@@ -382,6 +288,7 @@ export function renderizarCampoPago(definicion, estado) {
     </div>`;
 }
 
+// Dibuja el paso 3: método de pago.
 function renderizarPasoPago(estado) {
   return `
     <div class="metodos-pago" role="radiogroup" aria-label="Método de pago">
@@ -404,6 +311,7 @@ function renderizarPasoPago(estado) {
   })}`;
 }
 
+// Valida los datos del pago simulado y devuelve los errores.
 export function validarPago({ metodoPago, pago }) {
   const errores = {};
   if (metodoPago === 'tarjeta') {
@@ -424,6 +332,7 @@ export function validarPago({ metodoPago, pago }) {
   return errores;
 }
 
+// Da formato a los campos de pago (tarjeta, fecha, celular).
 export function aplicarMascara(campo, valor) {
   const digitos = valor.replace(/\D/g, '');
   const mascaras = {
@@ -436,16 +345,22 @@ export function aplicarMascara(campo, valor) {
   return mascaras[campo] ? mascaras[campo]() : valor;
 }
 
+// Dibuja el error del paso actual.
 function renderizarError(estado) {
   return estado.error ? renderizarAviso({ tipo: 'peligro', mensaje: estado.error }) : '';
 }
 
+// Indica si el paso actual está completo para continuar (médico con agenda, o horario y motivo).
 function puedeAvanzar(estado) {
-  if (estado.paso === PASO_MEDICO) return Boolean(estado.medicoId && proximaFechaDisponible(estado.medicoId));
-  if (estado.paso === PASO_FECHA_Y_HORARIO) return esHorarioReservable(storage.obtenerPorId('horarios', estado.horarioId));
+  if (estado.paso === PASO_MEDICO) return Boolean(estado.medicoId && proximaFechaDisponible(estado.horarios));
+  if (estado.paso === PASO_FECHA_Y_HORARIO) {
+    const horario = estado.horarios.find((item) => item.id === estado.horarioId);
+    return esHorarioReservable(horario) && estado.motivo.trim().length > 0;
+  }
   return false;
 }
 
+// Dibuja los botones de avanzar, volver y pagar del paso actual.
 function renderizarAcciones(estado, medico) {
   const botonVolver = estado.paso > PASO_MEDICO
     ? `<button class="boton boton--secundario" type="button" data-accion="volver" ${estado.procesando ? 'disabled' : ''}>${icono('flechaIzquierda')}Atrás</button>`
@@ -467,8 +382,9 @@ function renderizarAcciones(estado, medico) {
   return `<div class="acciones-paso">${botonVolver}${botonAvanzar}</div>`;
 }
 
+// Dibuja el resumen lateral de la cita.
 function renderizarResumen(estado, medico) {
-  const horario = estado.horarioId ? storage.obtenerPorId('horarios', estado.horarioId) : null;
+  const horario = estado.horarioId ? estado.horarios.find((item) => item.id === estado.horarioId) : null;
   const pendiente = '<span class="lista-datos__pendiente">Por seleccionar</span>';
   const cabecera = medico
     ? `<div class="resumen__medico">${renderizarAvatarMedico(medico, 'tarjeta')}<div><strong>${escaparHtml(medico.nombre)}</strong><small>${escaparHtml(medico.especialidad?.nombre ?? '')}</small></div></div>`
@@ -491,10 +407,10 @@ function renderizarResumen(estado, medico) {
     </aside>`;
 }
 
+// Muestra el comprobante de la cita registrada por el servidor.
 function renderizarExito(estado) {
-  const cita = storage.obtenerPorId('citas', estado.citaCreadaId);
-  const medico = obtenerMedico(cita.medicoId);
-  const pago = storage.buscar('pagos', (registro) => registro.citaId === cita.id);
+  const { citaCreada: cita } = estado;
+  const { medico, pago } = cita;
   const pagada = pago?.estado === ESTADOS_PAGO.PAGADO;
   return `
     ${renderizarStepper(PASOS, PASOS.length)}
@@ -503,7 +419,7 @@ function renderizarExito(estado) {
       <h2 class="exito-reserva__titulo" data-titulo-paso tabindex="-1">¡Cita registrada con éxito!</h2>
       <p class="exito-reserva__texto">${pagada ? 'Tu pago fue aprobado y tu cita está confirmada.' : 'Tu cita quedó reservada. Completa el pago dentro del plazo para confirmarla.'}</p>
       <div class="ticket">
-        <header class="ticket__cabecera"><span>Código de cita</span><b>${escaparHtml(cita.id)}</b></header>
+        <header class="ticket__cabecera"><span>Código de cita</span><b>${escaparHtml(codigoCita(cita.id))}</b></header>
         <div class="ticket__fila">${icono('estetoscopio')}<span>Médico</span><b>${escaparHtml(medico.nombre)}</b></div>
         <div class="ticket__fila">${icono('calendario')}<span>Fecha</span><b>${escaparHtml(formatearFechaLarga(cita.fecha))}</b></div>
         <div class="ticket__fila">${icono('reloj')}<span>Hora</span><b>${escaparHtml(cita.hora)}</b></div>
@@ -511,7 +427,7 @@ function renderizarExito(estado) {
         <div class="ticket__fila">${icono('dinero')}<span>${pagada ? 'Pagado' : 'Monto'}</span><b>${formatearMoneda(pago?.monto)}${pagada && pago.transaccion ? ` · <span class="codigo">${escaparHtml(pago.transaccion)}</span>` : ''}</b></div>
         <div class="ticket__fila">${icono('info')}<span>Estado</span><b>${insigniaEstado(cita.estado)}</b></div>
       </div>
-      ${pagada ? '' : renderizarAviso({ tipo: 'alerta', titulo: 'Pago pendiente', mensaje: `Realiza el pago antes del ${formatearMomento(pago.fechaLimite)} para confirmar tu cita.` })}
+      ${pagada || !pago ? '' : renderizarAviso({ tipo: 'alerta', titulo: 'Pago pendiente', mensaje: `Realiza el pago antes del ${formatearMomento(pago.fechaLimite)} para confirmar tu cita.` })}
       <div class="exito-reserva__acciones">
         <a class="boton boton--primario" href="${construirHash('detalle-cita', { id: cita.id })}">${icono('documento')}Ver detalle de la cita</a>
         <button class="boton boton--secundario" type="button" data-accion="nueva-reserva">${icono('calendarioMas')}Reservar otra cita</button>
@@ -519,8 +435,9 @@ function renderizarExito(estado) {
     </section>`;
 }
 
+// Dibuja el asistente de reserva en el paso actual.
 function renderizarAsistente(estado) {
-  const medico = estado.medicoId ? obtenerMedico(estado.medicoId) : null;
+  const medico = estado.medicoId ? estado.medicos.find((item) => item.id === estado.medicoId) : null;
   const contenidoPorPaso = [
     () => renderizarPasoMedico(estado),
     () => renderizarPasoFechaYHorario(estado, medico),
@@ -543,30 +460,17 @@ function renderizarAsistente(estado) {
     </div>`;
 }
 
-function aplicarParametrosIniciales(estado, params) {
-  if (params.especialidad && storage.obtenerPorId('especialidades', params.especialidad)) {
-    estado.especialidadId = params.especialidad;
-  }
-  const medico = params.medico ? obtenerMedico(params.medico) : null;
-  if (medico?.activo && proximaFechaDisponible(medico.id)) {
-    estado.medicoId = medico.id;
-    estado.mesVisible = mesDeFecha(proximaFechaDisponible(medico.id));
-    estado.paso = PASO_FECHA_Y_HORARIO;
-  }
-}
-
 export default {
   id: 'reservar-cita',
   titulo: 'Reservar cita',
   icono: 'calendarioMas',
   roles: ['paciente'],
   seccion: 'Citas',
-  montar(contenedor, { usuario, params }) {
-    const paciente = obtenerPaciente(usuario.id);
+  montar(contenedor, { params }) {
     const estado = crearEstadoInicial();
     let montado = true;
-    aplicarParametrosIniciales(estado, params);
 
+    // Dibuja el paso actual del asistente.
     function renderizar({ enfocarTitulo = false } = {}) {
       const contenido = estado.paso === PASO_EXITO ? renderizarExito(estado) : renderizarAsistente(estado);
       contenedor.innerHTML = `
@@ -575,23 +479,43 @@ export default {
       if (enfocarTitulo) contenedor.querySelector('[data-titulo-paso]')?.focus();
     }
 
+    // Pide la agenda del médico elegido (próximos 90 días) y la guarda en el estado.
+    async function cargarHorarios(medicoId) {
+      estado.cargandoHorarios = true;
+      try {
+        estado.horarios = await listarHorarios(medicoId);
+      } catch (error) {
+        estado.horarios = [];
+        estado.error = error.message;
+      }
+      estado.cargandoHorarios = false;
+    }
+
+    // Va a un paso del asistente.
     function irAPaso(paso) {
       estado.paso = paso;
       estado.error = '';
       renderizar({ enfocarTitulo: true });
     }
 
-    function elegirMedico(medicoId) {
-      if (estado.medicoId !== medicoId) {
-        estado.medicoId = medicoId;
-        estado.fecha = null;
-        estado.horarioId = null;
-        estado.mesVisible = mesDeFecha(proximaFechaDisponible(medicoId));
+    // Elige un médico, carga su agenda y avanza si tiene horarios libres.
+    async function elegirMedico(medicoId) {
+      Object.assign(estado, { medicoId, fecha: null, horarioId: null, error: '', horarios: [] });
+      contenedor.querySelector('[data-region="lista-medicos"]')?.setAttribute('aria-busy', 'true');
+      await cargarHorarios(medicoId);
+      if (!montado) return;
+      const primera = proximaFechaDisponible(estado.horarios);
+      if (!primera) {
+        estado.error = estado.error || 'Este médico no tiene horarios disponibles por ahora. Elige otro médico.';
+        estado.medicoId = null;
+        renderizar();
+        return;
       }
-      estado.error = '';
-      renderizar();
+      estado.mesVisible = mesDeFecha(primera);
+      irAPaso(PASO_FECHA_Y_HORARIO);
     }
 
+    // Marca una fecha del calendario como elegida.
     function elegirFecha(fecha) {
       if (estado.fecha !== fecha) {
         estado.fecha = fecha;
@@ -601,6 +525,7 @@ export default {
       renderizar();
     }
 
+    // Cambia el mes visible del calendario.
     function cambiarMes(direccion) {
       const { anio, mes } = estado.mesVisible;
       const siguiente = new Date(anio, mes + direccion, 1);
@@ -608,7 +533,8 @@ export default {
       renderizar();
     }
 
-    function confirmarReserva({ pagarAhora }) {
+    // Valida el pago simulado y envía la reserva a POST /citas.
+    async function confirmarReserva({ pagarAhora }) {
       if (estado.procesando) return;
       if (pagarAhora) {
         estado.erroresPago = validarPago(estado);
@@ -627,46 +553,39 @@ export default {
       estado.error = '';
       renderizar();
 
-      setTimeout(() => {
+      try {
+        const cita = await reservarCita({
+          horarioId: estado.horarioId,
+          motivo: estado.motivo.trim(),
+          metodoPago: pagarAhora ? estado.metodoPago : null,
+        });
+        Object.assign(estado, { procesando: false, citaCreada: cita, paso: PASO_EXITO });
+        renderizar({ enfocarTitulo: true });
+        mostrarToast(pagarAhora ? `Pago aprobado. Cita ${codigoCita(cita.id)} confirmada.` : `Cita ${codigoCita(cita.id)} registrada. Pendiente de pago.`);
+      } catch (error) {
         if (!montado) return;
-        try {
-          const cita = registrarReserva({
-            pacienteId: paciente.id,
-            horarioId: estado.horarioId,
-            motivo: estado.motivo,
-            metodoPago: pagarAhora ? estado.metodoPago : null,
-          });
-          Object.assign(estado, { procesando: false, citaCreadaId: cita.id, paso: PASO_EXITO });
-          renderizar({ enfocarTitulo: true });
-          mostrarToast(pagarAhora ? `Pago aprobado. Cita ${cita.id} confirmada.` : `Cita ${cita.id} registrada. Pendiente de pago.`);
-        } catch (error) {
-          const esReglaDeNegocio = error instanceof ErrorDeDominio;
-          if (!esReglaDeNegocio) console.error(error);
-          estado.procesando = false;
-          estado.error = esReglaDeNegocio ? error.message : 'No se pudo registrar la cita. Inténtalo nuevamente.';
-          if (error.codigo === 'horario-no-disponible') {
-            estado.horarioId = null;
-            estado.paso = PASO_FECHA_Y_HORARIO;
-          }
-          renderizar({ enfocarTitulo: true });
-          mostrarToast(estado.error, 'error');
+        estado.procesando = false;
+        estado.error = error.message;
+        if (error.codigo === 'horario-no-disponible') {
+          estado.horarioId = null;
+          estado.paso = PASO_FECHA_Y_HORARIO;
+          await cargarHorarios(estado.medicoId);
         }
-      }, DEMORA_DE_CONFIRMACION_MS);
+        renderizar({ enfocarTitulo: true });
+        mostrarToast(estado.error, 'error');
+      }
     }
 
     const acciones = {
       'filtrar-especialidad': (boton) => {
-        estado.especialidadId = boton.dataset.id;
+        estado.especialidadId = boton.dataset.id === 'todas' ? 'todas' : Number(boton.dataset.id);
         renderizar();
       },
-      'consultar-disponibilidad': (boton) => {
-        elegirMedico(boton.dataset.id);
-        irAPaso(PASO_FECHA_Y_HORARIO);
-      },
+      'consultar-disponibilidad': (boton) => elegirMedico(Number(boton.dataset.id)),
       'elegir-fecha': (boton) => elegirFecha(boton.dataset.fecha),
       'cambiar-mes': (boton) => cambiarMes(Number(boton.dataset.direccion)),
       'elegir-horario': (boton) => {
-        estado.horarioId = boton.dataset.id;
+        estado.horarioId = Number(boton.dataset.id);
         estado.error = '';
         renderizar();
       },
@@ -678,7 +597,8 @@ export default {
       'pagar-ahora': () => confirmarReserva({ pagarAhora: true }),
       'pagar-despues': () => confirmarReserva({ pagarAhora: false }),
       'nueva-reserva': () => {
-        Object.assign(estado, crearEstadoInicial());
+        const { especialidades, medicos } = estado;
+        Object.assign(estado, crearEstadoInicial(), { especialidades, medicos });
         renderizar({ enfocarTitulo: true });
       },
     };
@@ -710,36 +630,29 @@ export default {
       if (campo === 'motivo') {
         estado.motivo = evento.target.value;
         contenedor.querySelector('[data-region="contador-motivo"]').textContent = `${estado.motivo.length}/${LIMITE_MOTIVO}`;
+        const continuar = contenedor.querySelector('[data-accion="continuar"]');
+        if (continuar) continuar.disabled = !puedeAvanzar(estado);
       }
     });
 
-    const cancelarSuscripcion = storage.suscribir(({ origen }) => {
-      if (origen === 'local' || estado.paso === PASO_EXITO || estado.procesando) return;
-      if (origen === 'reinicio') {
-        Object.assign(estado, crearEstadoInicial());
+    contenedor.innerHTML = renderizarCargando('Cargando médicos…');
+    Promise.all([listarEspecialidades(), listarMedicos()])
+      .then(async ([especialidades, medicos]) => {
+        if (!montado) return;
+        Object.assign(estado, { especialidades, medicos });
+        const medicoInicial = medicos.find((medico) => medico.id === Number(params.medico));
+        if (medicoInicial) {
+          await elegirMedico(medicoInicial.id);
+          return;
+        }
         renderizar();
-        return;
-      }
-      const horarioElegido = estado.horarioId ? storage.obtenerPorId('horarios', estado.horarioId) : null;
-      if (estado.horarioId && !esHorarioReservable(horarioElegido)) {
-        estado.horarioId = null;
-        if (estado.paso === PASO_PAGO) estado.paso = PASO_FECHA_Y_HORARIO;
-        estado.error = 'El horario que habías elegido acaba de ser reservado desde otra sesión. Selecciona otro.';
-        mostrarToast('Un horario de tu selección se ocupó.', 'info');
-      }
-      const enfocado = document.activeElement?.dataset?.campo;
-      renderizar();
-      if (enfocado) {
-        const campo = contenedor.querySelector(`[data-campo="${enfocado}"]`);
-        campo?.focus();
-        campo?.setSelectionRange?.(campo.value.length, campo.value.length);
-      }
-    });
+      })
+      .catch((error) => {
+        if (montado) contenedor.innerHTML = renderizarErrorDeCarga(error);
+      });
 
-    renderizar();
     return () => {
       montado = false;
-      cancelarSuscripcion();
     };
   },
 };

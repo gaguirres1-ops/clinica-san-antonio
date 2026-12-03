@@ -10,6 +10,7 @@ const TIEMPO_CONEXION_MS = 15_000;
 
 let pool = null;
 
+// Crea el pool de conexiones a PostgreSQL.
 export function iniciarPool(databaseUrl) {
   if (pool) return pool;
   pool = new pg.Pool({
@@ -25,15 +26,18 @@ export function iniciarPool(databaseUrl) {
   return pool;
 }
 
+// Devuelve el pool activo.
 function obtenerPool() {
   if (!pool) throw new Error('El pool de conexiones no está iniciado.');
   return pool;
 }
 
+// Ejecuta una consulta parametrizada.
 export function consultar(texto, parametros = []) {
   return obtenerPool().query(texto, parametros);
 }
 
+// Ejecuta varias consultas en una transacción (confirma o revierte).
 export async function transaccion(operacion) {
   const cliente = await obtenerPool().connect();
   try {
@@ -53,6 +57,7 @@ export async function transaccion(operacion) {
   }
 }
 
+// Cierra las conexiones al terminar.
 export async function cerrarPool() {
   if (!pool) return;
   const actual = pool;

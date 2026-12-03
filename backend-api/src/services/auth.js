@@ -10,6 +10,7 @@ const MENSAJE_CREDENCIALES = 'Las credenciales no son correctas.';
 const HASH_DE_RELLENO = bcrypt.hashSync('relleno-para-igualar-tiempos', COSTO_BCRYPT);
 const GRUPOS = ['paciente', 'medico', 'administrador', 'personal'];
 
+// Indica si el tipo de login elegido admite el rol del usuario.
 function grupoAdmiteRol(grupo, rol) {
   if (grupo === 'personal') return rol === 'medico' || rol === 'administrador';
   return grupo === rol;
@@ -28,6 +29,7 @@ const SQL_USUARIO = `
     left join medico m on m.id_medico = u.id_usuario
     left join paciente p on p.id_paciente = u.id_usuario`;
 
+// Convierte la fila de usuario al JSON de sesión.
 export function serializarUsuario(fila) {
   const nombre = fila.rol === 'medico'
     ? `${fila.titulo} ${fila.nombres} ${fila.apellidos}`
@@ -47,6 +49,7 @@ export function serializarUsuario(fila) {
   };
 }
 
+// Valida DNI y contraseña y devuelve el token y el usuario.
 export async function iniciarSesion(cuerpo, secreto) {
   v.exigirObjeto(cuerpo);
   const dni = v.dni(cuerpo.dni);
@@ -66,12 +69,14 @@ export async function iniciarSesion(cuerpo, secreto) {
   return { token: firmarToken(usuario, secreto), usuario };
 }
 
+// Devuelve el perfil del usuario autenticado.
 export async function obtenerPerfil(usuarioId) {
   const { rows: [fila] } = await consultar(`${SQL_USUARIO} where u.id_usuario = $1`, [usuarioId]);
   if (!fila) throw noAutenticado('Tu sesión ya no es válida. Inicia sesión nuevamente.');
   return serializarUsuario(fila);
 }
 
+// Valida los datos de registro de un paciente.
 function validarRegistro(cuerpo) {
   v.exigirObjeto(cuerpo);
   const hoy = hoyLima();
@@ -96,6 +101,7 @@ function validarRegistro(cuerpo) {
   };
 }
 
+// Crea un paciente nuevo y abre su sesión.
 export async function registrarPaciente(cuerpo, secreto) {
   const datos = validarRegistro(cuerpo);
   const hash = await bcrypt.hash(datos.contrasena, COSTO_BCRYPT);
@@ -128,6 +134,7 @@ export async function registrarPaciente(cuerpo, secreto) {
   return { token: firmarToken(usuario, secreto), usuario };
 }
 
+// Rechaza el registro si está deshabilitado.
 export function exigirRegistroHabilitado(habilitado) {
   if (!habilitado) throw sinPermiso('El registro de nuevos pacientes no está habilitado.');
 }
