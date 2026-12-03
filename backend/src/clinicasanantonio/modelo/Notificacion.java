@@ -1,6 +1,6 @@
 package clinicasanantonio.modelo;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -15,15 +15,16 @@ public class Notificacion {
     private final int idNotificacion;
     private final String tipo;
     private final String mensaje;
-    private LocalDate fechaEnvio;
+    private LocalDateTime fechaEnvio;
     private final Cita cita;
     private final List<DestinatarioNotificacion> destinatarios = new ArrayList<>();
 
     Notificacion(int idNotificacion, String tipo, String mensaje, Cita cita) {
         this.idNotificacion = Validacion.entero(idNotificacion, "idNotificacion");
-        this.tipo = Validacion.texto(tipo, 20, "tipo");
+        this.tipo = Validacion.texto(tipo, 40, "tipo");
         this.mensaje = Validacion.texto(mensaje, 255, "mensaje");
-        this.cita = Validacion.obligatorio(cita, "cita");
+        this.cita = cita;
+        this.fechaEnvio = Validacion.ahora();
         REGISTRO.put(idNotificacion, this);
     }
 
@@ -58,7 +59,7 @@ public class Notificacion {
         return mensaje;
     }
 
-    public LocalDate getFechaEnvio() {
+    public LocalDateTime getFechaEnvio() {
         return fechaEnvio;
     }
 
@@ -83,12 +84,21 @@ public class Notificacion {
         }
     }
 
+    public boolean guardarNotificacion(String tipo, String mensaje) {
+        try {
+            new Notificacion(Validacion.siguienteId(REGISTRO), tipo, mensaje, null);
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+    }
+
     public boolean enviarNotificacion(int idNotificacion) {
         Notificacion notificacion = buscar(idNotificacion);
         if (notificacion == null || notificacion.destinatarios.isEmpty()) {
             return false;
         }
-        notificacion.fechaEnvio = LocalDate.now();
+        notificacion.fechaEnvio = Validacion.ahora();
         return true;
     }
 

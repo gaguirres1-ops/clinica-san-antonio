@@ -2,6 +2,8 @@ package clinicasanantonio.modelo;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,36 +19,60 @@ public final class Cita {
     public static final String REPROGRAMADA = "Reprogramada";
     public static final String ATENDIDA = "Atendida";
     public static final String CANCELADA = "Cancelada";
+    public static final String MOTIVO_POR_DEFECTO = "Sin motivo registrado";
     public static final long HORAS_LIMITE_PAGO = 24;
+    public static final long MINUTOS_MINIMOS_PARA_PAGAR = 30;
+    public static final long MINUTOS_ANTES_DE_LA_CITA = 60;
 
     private static final List<String> ESTADOS = List.of(PENDIENTE_PAGO, CONFIRMADA, REPROGRAMADA, ATENDIDA, CANCELADA);
     private static final List<String> ESTADOS_ACTIVOS = List.of(PENDIENTE_PAGO, CONFIRMADA, REPROGRAMADA);
+    private static final String ACTOR_CAJA = "Caja virtual";
+    private static final String ACTOR_ADMINISTRACION = "Administración";
     private static final Map<Integer, Cita> REGISTRO = new LinkedHashMap<>();
 
     private final int idCita;
-    private final LocalDate fechaRegistro;
+    private final LocalDateTime fechaRegistro;
     private String estado;
-    private LocalDate fechaLimitePago;
+    private LocalDateTime fechaLimitePago;
     private boolean reprogramada;
-    private LocalDate fechaCancelacion;
+    private LocalDateTime fechaCancelacion;
+    private final String motivo;
     private final Paciente paciente;
     private Medico medico;
     private Horario horario;
     private Pago pago;
+    private final List<CitaEvento> eventos = new ArrayList<>();
 
-    public Cita(int idCita, Paciente paciente, Medico medico, Horario horario) {
+    public Cita(int idCita, Paciente paciente, Medico medico, Horario horario, String motivo) {
         this.idCita = Validacion.entero(idCita, "idCita");
         this.paciente = Validacion.obligatorio(paciente, "paciente");
         this.medico = Validacion.obligatorio(medico, "medico");
         this.horario = Validacion.obligatorio(horario, "horario");
+        this.motivo = Validacion.texto(motivo, 255, "motivo");
         if (REGISTRO.containsKey(idCita)) {
             throw new IllegalArgumentException("Ya existe la cita " + idCita + ".");
         }
-        this.fechaRegistro = LocalDate.now();
-        this.fechaLimitePago = fechaRegistro.plusDays(HORAS_LIMITE_PAGO / 24);
+        this.fechaRegistro = Validacion.ahora();
+        this.fechaLimitePago = calcularFechaLimitePago(horario);
         this.estado = PENDIENTE_PAGO;
         this.reprogramada = false;
         REGISTRO.put(idCita, this);
+        agregarEvento("Cita registrada desde el portal del paciente.", paciente.obtenerNombreCompleto());
+    }
+
+    static LocalDateTime calcularFechaLimitePago(Horario horario) {
+        LocalDateTime ahora = Validacion.ahora();
+        LocalDateTime limiteGeneral = ahora.plusHours(HORAS_LIMITE_PAGO);
+        LocalDateTime limiteAntesDeLaCita = horario.getInicio().minusMinutes(MINUTOS_ANTES_DE_LA_CITA);
+        LocalDateTime limiteMinimo = ahora.plusMinutes(MINUTOS_MINIMOS_PARA_PAGAR);
+        LocalDateTime limite = limiteGeneral.isBefore(limiteAntesDeLaCita) ? limiteGeneral : limiteAntesDeLaCita;
+        return limite.isBefore(limiteMinimo) ? limiteMinimo : limite;
+    }
+
+    static LocalDateTime calcularNuevoLimitePago(Horario horario) {
+        LocalDateTime limiteMinimo = Validacion.ahora().plusMinutes(MINUTOS_MINIMOS_PARA_PAGAR);
+        LocalDateTime unDiaAntes = horario.getInicio().minusHours(HORAS_LIMITE_PAGO);
+        return unDiaAntes.isBefore(limiteMinimo) ? limiteMinimo : unDiaAntes;
     }
 
     static Cita buscar(int idCita) {
@@ -69,17 +95,27 @@ public final class Cita {
         return citas.sorted(Comparator.comparing((Cita cita) -> cita.horario.getInicio())).toList();
     }
 
+    private void agregarEvento(String descripcion, String actor) {
+        int siguiente = eventos.size() + 1;
+        eventos.add(new CitaEvento(siguiente, this, descripcion, actor));
+    }
+
     private boolean esActiva() {
         return ESTADOS_ACTIVOS.contains(estado);
     }
 
     private boolean esFutura() {
-        return horario.getInicio().isAfter(LocalDateTime.now());
+        return horario.getInicio().isAfter(Validacion.ahora());
     }
 
     boolean admiteDiagnostico() {
         return (CONFIRMADA.equals(estado) || REPROGRAMADA.equals(estado))
-                && !horario.getFecha().isAfter(LocalDate.now());
+                && !horario.getFecha().isAfter(Validacion.hoy());
+    }
+
+    void registrarAtencion(String actor) {
+        this.estado = ATENDIDA;
+        agregarEvento("Atención registrada con diagnóstico.", actor);
     }
 
     private boolean cruzaConOtraCitaActiva(Paciente paciente, Horario otroHorario) {
@@ -92,7 +128,7 @@ public final class Cita {
         return idCita;
     }
 
-    public LocalDate getFechaRegistro() {
+    public LocalDateTime getFechaRegistro() {
         return fechaRegistro;
     }
 
@@ -100,7 +136,7 @@ public final class Cita {
         return estado;
     }
 
-    public LocalDate getFechaLimitePago() {
+    public LocalDateTime getFechaLimitePago() {
         return fechaLimitePago;
     }
 
@@ -108,8 +144,12 @@ public final class Cita {
         return reprogramada;
     }
 
-    public LocalDate getFechaCancelacion() {
+    public LocalDateTime getFechaCancelacion() {
         return fechaCancelacion;
+    }
+
+    public String getMotivo() {
+        return motivo;
     }
 
     public Paciente getPaciente() {
@@ -128,7 +168,15 @@ public final class Cita {
         return Optional.ofNullable(pago);
     }
 
+    public List<CitaEvento> getEventos() {
+        return Collections.unmodifiableList(eventos);
+    }
+
     public boolean insertarCita(int idPaciente, int idMedico, int idHorario) {
+        return insertarCita(idPaciente, idMedico, idHorario, MOTIVO_POR_DEFECTO);
+    }
+
+    public boolean insertarCita(int idPaciente, int idMedico, int idHorario, String motivo) {
         Paciente pacienteSolicitante = Paciente.buscar(idPaciente);
         Medico medicoSolicitado = Medico.buscar(idMedico);
         AgendaMedica agenda = AgendaMedica.buscar(idMedico);
@@ -143,9 +191,13 @@ public final class Cita {
         if (cruzaConOtraCitaActiva(pacienteSolicitante, horarioElegido)) {
             return false;
         }
-        agenda.marcarHorarioReservado(idHorario);
-        new Cita(Validacion.siguienteId(REGISTRO), pacienteSolicitante, medicoSolicitado, horarioElegido);
-        return true;
+        try {
+            new Cita(Validacion.siguienteId(REGISTRO), pacienteSolicitante, medicoSolicitado, horarioElegido, motivo);
+            agenda.marcarHorarioReservado(idHorario);
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
     }
 
     public Cita consultarCita(int idCita) {
@@ -163,23 +215,33 @@ public final class Cita {
         Cita cita = exigir(idCita);
         cita.estado = estado;
         if (CANCELADA.equals(estado) && cita.fechaCancelacion == null) {
-            cita.fechaCancelacion = LocalDate.now();
+            cita.fechaCancelacion = Validacion.ahora();
         }
     }
 
     public boolean actualizarDatosCita(int idCita, int idHorarioNuevo) {
         Cita cita = buscar(idCita);
-        if (cita == null) {
+        AgendaMedica agendaNueva = AgendaMedica.buscarPorHorario(idHorarioNuevo);
+        if (cita == null || agendaNueva == null || !agendaNueva.validarAgendaMedica(idHorarioNuevo)) {
             return false;
         }
-        AgendaMedica agenda = AgendaMedica.buscar(cita.medico.getIdUsuario());
-        if (agenda == null || !agenda.validarAgendaMedica(idHorarioNuevo)) {
+        Medico medicoNuevo = agendaNueva.getMedico();
+        if (!medicoNuevo.estaActivo() || !cita.medico.comparteEspecialidadCon(medicoNuevo)) {
             return false;
         }
-        Horario horarioNuevo = agenda.buscarHorario(idHorarioNuevo);
-        agenda.liberarHorario(cita.medico.getIdUsuario(), cita.horario.getFecha(), cita.horario.getHoraInicio());
-        agenda.marcarHorarioReservado(idHorarioNuevo);
+        Horario horarioNuevo = agendaNueva.buscarHorario(idHorarioNuevo);
+        Horario horarioAnterior = cita.horario;
+        AgendaMedica.buscar(cita.medico.getIdUsuario())
+                .liberarHorario(cita.medico.getIdUsuario(), horarioAnterior.getFecha(), horarioAnterior.getHoraInicio());
+        agendaNueva.marcarHorarioReservado(idHorarioNuevo);
+        cita.medico = medicoNuevo;
         cita.horario = horarioNuevo;
+        if (cita.pago == null) {
+            cita.fechaLimitePago = calcularNuevoLimitePago(horarioNuevo);
+        }
+        cita.agregarEvento("Cita reprogramada del " + Validacion.formatoFechaHora(horarioAnterior.getInicio())
+                + " al " + Validacion.formatoFechaHora(horarioNuevo.getInicio())
+                + ". Se liberó el horario anterior y se reservó el nuevo.", cita.paciente.obtenerNombreCompleto());
         return true;
     }
 
@@ -188,22 +250,26 @@ public final class Cita {
         Medico medicoNuevo = Medico.buscar(idMedicoNuevo);
         AgendaMedica agendaNueva = AgendaMedica.buscar(idMedicoNuevo);
         if (cita == null || medicoNuevo == null || agendaNueva == null || !medicoNuevo.estaActivo()
-                || !cita.esActiva() || !cita.esFutura() || medicoNuevo == cita.medico) {
+                || !cita.esActiva() || !cita.esFutura() || medicoNuevo == cita.medico
+                || !cita.medico.comparteEspecialidadCon(medicoNuevo)) {
             return false;
         }
-        LocalDate fecha = cita.horario.getFecha();
+        Horario horarioActual = cita.horario;
         Horario horarioEquivalente;
         try {
-            horarioEquivalente = agendaNueva.consultarHorario(idMedicoNuevo, fecha, cita.horario.getHoraInicio());
+            horarioEquivalente = agendaNueva.consultarHorario(idMedicoNuevo, horarioActual.getFecha(), horarioActual.getHoraInicio());
         } catch (NoSuchElementException error) {
             return false;
         }
         if (!horarioEquivalente.estaDisponible()) {
             return false;
         }
-        agendaNueva.actualizarAgenda(cita.medico.getIdUsuario(), idMedicoNuevo, fecha, cita.horario.getHoraInicio());
+        Medico medicoSaliente = cita.medico;
+        agendaNueva.actualizarAgenda(medicoSaliente.getIdUsuario(), idMedicoNuevo, horarioActual.getFecha(), horarioActual.getHoraInicio());
         cita.medico = medicoNuevo;
         cita.horario = horarioEquivalente;
+        cita.agregarEvento("Médico reasignado de " + medicoSaliente.obtenerNombreCompleto() + " a "
+                + medicoNuevo.obtenerNombreCompleto() + ".", ACTOR_ADMINISTRACION);
         return true;
     }
 
@@ -219,9 +285,13 @@ public final class Cita {
             throw new IllegalStateException("La cita " + idCita + " no puede cancelarse.");
         }
         cita.estado = CANCELADA;
-        cita.fechaCancelacion = LocalDate.now();
-        AgendaMedica agenda = AgendaMedica.buscar(cita.medico.getIdUsuario());
-        agenda.liberarHorario(cita.medico.getIdUsuario(), cita.horario.getFecha(), cita.horario.getHoraInicio());
+        cita.fechaCancelacion = Validacion.ahora();
+        AgendaMedica.buscar(cita.medico.getIdUsuario())
+                .liberarHorario(cita.medico.getIdUsuario(), cita.horario.getFecha(), cita.horario.getHoraInicio());
+        boolean conReembolso = SolicitudReembolso.generarSiCorresponde(cita.pago);
+        cita.agregarEvento(conReembolso
+                ? "Cita cancelada. Horario liberado y solicitud de reembolso generada en estado Pendiente."
+                : "Cita cancelada. Horario liberado.", cita.paciente.obtenerNombreCompleto());
     }
 
     public List<Cita> listarCitas() {
@@ -256,11 +326,14 @@ public final class Cita {
         if (cita == null || !cita.esActiva() || !cita.esFutura() || cita.reprogramada) {
             return false;
         }
-        AgendaMedica agenda = AgendaMedica.buscar(cita.medico.getIdUsuario());
+        AgendaMedica agenda = AgendaMedica.buscarPorHorario(idHorarioNuevo);
         if (agenda == null || !agenda.validarAgendaMedica(idHorarioNuevo)) {
             return false;
         }
-        return agenda.buscarHorario(idHorarioNuevo).getFecha().isAfter(cita.horario.getFecha());
+        Medico destino = agenda.getMedico();
+        return destino.estaActivo()
+                && cita.medico.comparteEspecialidadCon(destino)
+                && agenda.buscarHorario(idHorarioNuevo).getFecha().isAfter(cita.horario.getFecha());
     }
 
     public boolean validarCancelacion(int idCita) {
@@ -278,10 +351,11 @@ public final class Cita {
             throw new IllegalStateException("La cita " + idCita + " ya tiene un pago asociado.");
         }
         cita.pago = pagoAsociado;
-        boolean pagadoAtiempo = Pago.PAGADO.equals(pagoAsociado.getEstado())
-                && !LocalDate.now().isAfter(cita.fechaLimitePago);
-        if (PENDIENTE_PAGO.equals(cita.estado) && pagadoAtiempo) {
+        boolean pagadoATiempo = Pago.PAGADO.equals(pagoAsociado.getEstado())
+                && !Validacion.ahora().isAfter(cita.fechaLimitePago);
+        if (PENDIENTE_PAGO.equals(cita.estado) && pagadoATiempo) {
             cita.estado = CONFIRMADA;
         }
+        cita.agregarEvento("Pago confirmado con " + pagoAsociado.getMetodoPago() + ". Estado: " + cita.estado + ".", ACTOR_CAJA);
     }
 }

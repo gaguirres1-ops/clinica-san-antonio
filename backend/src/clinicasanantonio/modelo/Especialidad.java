@@ -16,9 +16,13 @@ public final class Especialidad {
     public Especialidad(int idEspecialidad, String nombre, String descripcion) {
         this.idEspecialidad = Validacion.entero(idEspecialidad, "idEspecialidad");
         this.nombre = Validacion.texto(nombre, 40, "nombre");
-        this.descripcion = Validacion.textoOpcional(descripcion, 100, "descripcion");
+        this.descripcion = Validacion.texto(descripcion, 100, "descripcion");
         if (REGISTRO.containsKey(idEspecialidad)) {
             throw new IllegalArgumentException("Ya existe la especialidad " + idEspecialidad + ".");
+        }
+        boolean nombreRepetido = REGISTRO.values().stream().anyMatch(existente -> existente.nombre.equalsIgnoreCase(this.nombre));
+        if (nombreRepetido) {
+            throw new IllegalArgumentException("Ya existe una especialidad llamada " + this.nombre + ".");
         }
         REGISTRO.put(idEspecialidad, this);
     }

@@ -16,7 +16,7 @@ public class HistorialClinico {
     HistorialClinico(Paciente paciente) {
         this.paciente = Validacion.obligatorio(paciente, "paciente");
         this.idHistorial = paciente.getIdUsuario();
-        this.fechaApertura = LocalDate.now();
+        this.fechaApertura = Validacion.hoy();
     }
 
     public int getIdHistorial() {
@@ -55,7 +55,7 @@ public class HistorialClinico {
         if (encontrado == null || encontrado.getHistorialClinico() != this) {
             return false;
         }
-        this.fechaApertura = LocalDate.now();
+        this.fechaApertura = Validacion.hoy();
         return true;
     }
 }

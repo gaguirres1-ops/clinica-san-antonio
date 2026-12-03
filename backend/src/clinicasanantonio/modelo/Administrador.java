@@ -1,5 +1,6 @@
 package clinicasanantonio.modelo;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -66,6 +67,10 @@ public final class Administrador extends Usuario {
                 Validacion.requerido(datos, "correo"),
                 Validacion.requerido(datos, "contrasena"),
                 Validacion.requerido(datos, "nroColegiatura"),
+                datos.get("rne"),
+                Validacion.requerido(datos, "titulo"),
+                new BigDecimal(Validacion.requerido(datos, "tarifa")),
+                Validacion.requerido(datos, "consultorio"),
                 especialidad);
         new AgendaMedica(medico.getIdUsuario(), medico, this);
         return true;
