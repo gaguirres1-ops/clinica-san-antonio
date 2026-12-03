@@ -1,0 +1,121 @@
+@api = http://localhost:3000
+@json = application/json
+
+### Salud del servicio
+GET {{api}}/health
+
+### Login de paciente
+# @name loginPaciente
+POST {{api}}/auth/login
+Content-Type: {{json}}
+
+{ "dni": "11111111", "contrasena": "Clinica2026", "grupo": "paciente" }
+
+### Login de médico
+# @name loginMedico
+POST {{api}}/auth/login
+Content-Type: {{json}}
+
+{ "dni": "22222222", "contrasena": "Clinica2026", "grupo": "medico" }
+
+### Login de administrador
+# @name loginAdmin
+POST {{api}}/auth/login
+Content-Type: {{json}}
+
+{ "dni": "33333333", "contrasena": "Clinica2026", "grupo": "administrador" }
+
+@pacienteToken = {{loginPaciente.response.body.token}}
+@medicoToken = {{loginMedico.response.body.token}}
+@adminToken = {{loginAdmin.response.body.token}}
+
+### Perfil
+GET {{api}}/auth/me
+Authorization: Bearer {{pacienteToken}}
+
+### Especialidades y médicos
+GET {{api}}/especialidades
+Authorization: Bearer {{pacienteToken}}
+
+###
+GET {{api}}/medicos?especialidadId=2
+Authorization: Bearer {{pacienteToken}}
+
+### Horarios libres de un médico (cambia el id y las fechas)
+GET {{api}}/medicos/10/horarios?soloDisponibles=true&desde=2026-12-10&hasta=2026-12-20
+Authorization: Bearer {{pacienteToken}}
+
+### Reservar (sin pago: queda pendiente). Cambia horarioId por uno libre.
+POST {{api}}/citas
+Authorization: Bearer {{pacienteToken}}
+Content-Type: {{json}}
+
+{ "horarioId": 1, "motivo": "Control general" }
+
+### Mis citas
+GET {{api}}/citas?activas=true&futuras=true
+Authorization: Bearer {{pacienteToken}}
+
+### Pagar la cita 1
+POST {{api}}/citas/1/pago
+Authorization: Bearer {{pacienteToken}}
+Content-Type: {{json}}
+
+{ "metodoPago": "yape" }
+
+### Cancelar la cita 1 (reembolso si faltan más de 24 h)
+POST {{api}}/citas/1/cancelar
+Authorization: Bearer {{pacienteToken}}
+Content-Type: {{json}}
+
+{ "motivo": "Cambio de planes" }
+
+### Reprogramar la cita 1
+POST {{api}}/citas/1/reprogramar
+Authorization: Bearer {{pacienteToken}}
+Content-Type: {{json}}
+
+{ "horarioId": 2 }
+
+### Médicos compatibles para reasignar (administrador)
+GET {{api}}/citas/1/medicos-compatibles
+Authorization: Bearer {{adminToken}}
+
+### Reasignar médico (administrador)
+POST {{api}}/citas/1/reasignar
+Authorization: Bearer {{adminToken}}
+Content-Type: {{json}}
+
+{ "medicoId": 3 }
+
+### Citas por atender (médico)
+GET {{api}}/citas?atendibles=true
+Authorization: Bearer {{medicoToken}}
+
+### Diagnóstico (médico de la cita)
+POST {{api}}/citas/1/diagnostico
+Authorization: Bearer {{medicoToken}}
+Content-Type: {{json}}
+
+{ "diagnostico": "Hipertensión arterial esencial", "codigoCie10": "I10",
+  "tratamientos": [ { "tratamiento": "Losartán 50 mg", "indicaciones": "Cada 24 horas" } ],
+  "observaciones": "Control en 4 semanas." }
+
+### Agregar un horario (administrador)
+POST {{api}}/horarios
+Authorization: Bearer {{adminToken}}
+Content-Type: {{json}}
+
+{ "medicoId": 10, "fecha": "2027-03-01", "horaInicio": "07:00" }
+
+### Notificaciones
+GET {{api}}/notificaciones
+Authorization: Bearer {{pacienteToken}}
+
+###
+POST {{api}}/notificaciones/leer-todas
+Authorization: Bearer {{pacienteToken}}
+
+### Reembolsos pendientes (administrador)
+GET {{api}}/reembolsos?estado=Pendiente
+Authorization: Bearer {{adminToken}}
