@@ -1,26 +1,32 @@
-import * as storage from './core/storage.js';
-import { ErrorDeAcceso, REGISTRO_HABILITADO, iniciarSesion, registrarPaciente } from './core/autenticacion.js';
+import { ErrorDeAcceso, iniciarSesion, recuperarSesion, registrarPaciente } from './core/autenticacion.js';
+import { leerToken } from './core/api.js';
 import { icono } from './core/ui.js';
 
 const DESTINO_TRAS_ACCESO = 'index.html#/inicio';
+const MENSAJE_ERROR_GENERAL = 'No se pudo completar la operación. Inténtalo nuevamente.';
 
 const TEXTOS_POR_MODO = {
-  ingreso: { titulo: 'Iniciar sesión', alterno: '¿Primera vez en la clínica?', accionAlterna: 'Crear cuenta de paciente', modoAlterno: 'registro' },
-  registro: { titulo: 'Crear cuenta de paciente', alterno: '¿Ya tienes una cuenta?', accionAlterna: 'Iniciar sesión', modoAlterno: 'ingreso' },
+  ingreso: { titulo: 'Login', alterno: '¿No tienes una cuenta?', accionAlterna: 'Regístrate', modoAlterno: 'registro' },
+  registro: { titulo: 'Datos del paciente', alterno: '¿Ya tienes una cuenta?', accionAlterna: 'Inicia sesión', modoAlterno: 'ingreso' },
+};
+
+const CAMPOS_POR_GRUPO = {
+  paciente: { etiqueta: 'Número de documento', placeholder: '8 dígitos', conTipoDocumento: true },
+  medico: { etiqueta: 'Usuario', placeholder: 'Tu DNI', conTipoDocumento: false },
+  administrador: { etiqueta: 'Usuario', placeholder: 'Tu DNI', conTipoDocumento: false },
 };
 
 const elementos = {
   titulo: document.getElementById('tituloAcceso'),
   tipos: document.getElementById('tiposDeAcceso'),
   aviso: document.getElementById('avisoAcceso'),
+  avisoConexion: document.getElementById('avisoConexion'),
   formularioIngreso: document.getElementById('formularioIngreso'),
   formularioRegistro: document.getElementById('formularioRegistro'),
   alterno: document.getElementById('alternoAcceso'),
-};
-
-const CAMPOS_DE_IDENTIFICACION = {
-  paciente: { etiqueta: 'DNI', placeholder: '8 dígitos', modoTeclado: 'numeric', longitudMaxima: 8 },
-  personal: { etiqueta: 'DNI', placeholder: '8 dígitos', modoTeclado: 'numeric', longitudMaxima: 8 },
+  campoTipoDocumento: document.getElementById('campoTipoDocumento'),
+  etiquetaIdentificador: document.getElementById('etiquetaIdentificador'),
+  identificador: document.getElementById('ingresoIdentificador'),
 };
 
 const estado = { grupo: 'paciente', modo: 'ingreso', enviando: false };
@@ -36,11 +42,12 @@ function limpiarErrores(formulario) {
   });
   formulario.querySelectorAll('.entrada').forEach((entrada) => entrada.removeAttribute('aria-invalid'));
   elementos.aviso.hidden = true;
+  elementos.aviso.textContent = '';
 }
 
 function mostrarError(formulario, error) {
   const esErrorConocido = error instanceof ErrorDeAcceso;
-  const mensaje = esErrorConocido ? error.message : 'No se pudo completar la operación. Inténtalo nuevamente.';
+  const mensaje = esErrorConocido ? error.message : MENSAJE_ERROR_GENERAL;
   const entrada = esErrorConocido && error.campo ? formulario.elements.namedItem(error.campo) : null;
   const marcador = entrada ? formulario.querySelector(`[data-error-de="${error.campo}"]`) : null;
 
@@ -55,10 +62,30 @@ function mostrarError(formulario, error) {
   entrada.focus();
 }
 
+function mostrarConexion(visible) {
+  elementos.avisoConexion.hidden = !visible;
+}
+
 function renderizarAlterno() {
   const { alterno, accionAlterna, modoAlterno } = TEXTOS_POR_MODO[estado.modo];
-  elementos.alterno.hidden = estado.grupo !== 'paciente' || !REGISTRO_HABILITADO;
-  elementos.alterno.innerHTML = `${alterno} <button class="acceso__enlace" type="button" data-modo="${modoAlterno}">${accionAlterna}</button>`;
+  elementos.alterno.hidden = estado.grupo !== 'paciente';
+  elementos.alterno.innerHTML = `${alterno} <button class="login__enlace" type="button" data-modo="${modoAlterno}">${accionAlterna}</button>`;
+}
+
+function renderizarIdentificacion() {
+  const { etiqueta, placeholder, conTipoDocumento } = CAMPOS_POR_GRUPO[estado.grupo];
+  elementos.etiquetaIdentificador.textContent = etiqueta;
+  elementos.identificador.placeholder = placeholder;
+  elementos.campoTipoDocumento.hidden = !conTipoDocumento;
+}
+
+function renderizarTipos() {
+  elementos.tipos.querySelectorAll('[data-grupo]').forEach((boton) => {
+    const activo = boton.dataset.grupo === estado.grupo;
+    boton.setAttribute('aria-selected', String(activo));
+    boton.tabIndex = activo ? 0 : -1;
+  });
+  elementos.formularioIngreso.setAttribute('aria-labelledby', `tipo-${estado.grupo}`);
 }
 
 function renderizar() {
@@ -67,21 +94,9 @@ function renderizar() {
   elementos.tipos.hidden = enRegistro;
   elementos.formularioIngreso.hidden = enRegistro;
   elementos.formularioRegistro.hidden = !enRegistro;
-  elementos.tipos.querySelectorAll('[data-grupo]').forEach((boton) => {
-    boton.setAttribute('aria-pressed', String(boton.dataset.grupo === estado.grupo));
-  });
+  renderizarTipos();
   renderizarIdentificacion();
   renderizarAlterno();
-}
-
-function renderizarIdentificacion() {
-  const { etiqueta, placeholder, modoTeclado, longitudMaxima } = CAMPOS_DE_IDENTIFICACION[estado.grupo];
-  const entrada = document.getElementById('ingresoIdentificador');
-  document.getElementById('etiquetaIdentificador').textContent = etiqueta;
-  entrada.placeholder = placeholder;
-  entrada.inputMode = modoTeclado;
-  entrada.maxLength = longitudMaxima;
-  entrada.value = '';
 }
 
 function cambiarModo(modo) {
@@ -89,21 +104,36 @@ function cambiarModo(modo) {
   limpiarErrores(elementos.formularioIngreso);
   limpiarErrores(elementos.formularioRegistro);
   renderizar();
-  const formulario = modo === 'registro' ? elementos.formularioRegistro : elementos.formularioIngreso;
-  formulario.querySelector('.entrada').focus();
+  (modo === 'registro' ? document.getElementById('registroDni') : elementos.identificador).focus();
 }
 
-function cambiarGrupo(grupo) {
+function cambiarGrupo(grupo, { enfocar = false } = {}) {
   estado.grupo = grupo;
   limpiarErrores(elementos.formularioIngreso);
   renderizar();
+  if (enfocar) elementos.tipos.querySelector(`[data-grupo="${grupo}"]`).focus();
+}
+
+function moverGrupoConTeclado(evento) {
+  const grupos = Object.keys(CAMPOS_POR_GRUPO);
+  const desplazamientos = { ArrowRight: 1, ArrowLeft: -1 };
+  const posicion = grupos.indexOf(estado.grupo);
+  let siguiente = null;
+  if (evento.key in desplazamientos) siguiente = (posicion + desplazamientos[evento.key] + grupos.length) % grupos.length;
+  if (evento.key === 'Home') siguiente = 0;
+  if (evento.key === 'End') siguiente = grupos.length - 1;
+  if (siguiente === null) return;
+  evento.preventDefault();
+  cambiarGrupo(grupos[siguiente], { enfocar: true });
 }
 
 function alternarEnvio(formulario, enviando) {
   estado.enviando = enviando;
   const boton = formulario.querySelector('[type="submit"]');
+  if (!boton.dataset.textoOriginal) boton.dataset.textoOriginal = boton.textContent;
   boton.disabled = enviando;
   boton.setAttribute('aria-busy', String(enviando));
+  boton.textContent = enviando ? 'Iniciando…' : boton.dataset.textoOriginal;
 }
 
 async function enviarFormulario(evento, accion) {
@@ -135,6 +165,7 @@ function registrarEventos() {
     const boton = evento.target.closest('[data-grupo]');
     if (boton) cambiarGrupo(boton.dataset.grupo);
   });
+  elementos.tipos.addEventListener('keydown', moverGrupoConTeclado);
 
   elementos.alterno.addEventListener('click', (evento) => {
     const boton = evento.target.closest('[data-modo]');
@@ -143,9 +174,17 @@ function registrarEventos() {
 
   elementos.formularioIngreso.addEventListener('submit', (evento) => enviarFormulario(
     evento,
-    (campos) => iniciarSesion({ identificador: campos.identificador, contrasena: campos.contrasena, grupo: estado.grupo }),
+    (campos) => iniciarSesion({
+      identificador: campos.identificador,
+      contrasena: campos.contrasena,
+      grupo: estado.grupo,
+      alTardar: mostrarConexion,
+    }),
   ));
-  elementos.formularioRegistro.addEventListener('submit', (evento) => enviarFormulario(evento, registrarPaciente));
+  elementos.formularioRegistro.addEventListener('submit', (evento) => enviarFormulario(
+    evento,
+    (campos) => registrarPaciente(campos, { alTardar: mostrarConexion }),
+  ));
 
   document.addEventListener('click', (evento) => {
     const boton = evento.target.closest('[data-accion="mostrar-contrasena"]');
@@ -160,12 +199,27 @@ function registrarEventos() {
   });
 }
 
-if (storage.obtenerSesion()) {
-  location.replace(DESTINO_TRAS_ACCESO);
-} else {
+function iniciarPantalla() {
   document.querySelectorAll('[data-accion="mostrar-contrasena"]').forEach((boton) => {
     boton.innerHTML = icono('ojo');
   });
   registrarEventos();
   renderizar();
 }
+
+async function arrancar() {
+  if (!leerToken()) {
+    iniciarPantalla();
+    return;
+  }
+  document.body.setAttribute('aria-busy', 'true');
+  const sesion = await recuperarSesion({ alTardar: mostrarConexion });
+  document.body.removeAttribute('aria-busy');
+  if (sesion) {
+    location.replace(DESTINO_TRAS_ACCESO);
+    return;
+  }
+  iniciarPantalla();
+}
+
+arrancar();
