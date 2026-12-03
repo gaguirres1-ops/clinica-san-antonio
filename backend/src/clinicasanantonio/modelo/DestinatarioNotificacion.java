@@ -1,12 +1,12 @@
 package clinicasanantonio.modelo;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.NoSuchElementException;
 
-public class DestinatarioNotificacion {
+public final class DestinatarioNotificacion {
 
     private boolean leida;
-    private LocalDate fechaLectura;
+    private LocalDateTime fechaLectura;
     private final Usuario usuario;
     private final Notificacion notificacion;
 
@@ -21,7 +21,7 @@ public class DestinatarioNotificacion {
         return leida;
     }
 
-    public LocalDate getFechaLectura() {
+    public LocalDateTime getFechaLectura() {
         return fechaLectura;
     }
 
@@ -53,7 +53,7 @@ public class DestinatarioNotificacion {
         }
         if (!destinatario.leida) {
             destinatario.leida = true;
-            destinatario.fechaLectura = LocalDate.now();
+            destinatario.fechaLectura = Validacion.ahora();
         }
     }
 }

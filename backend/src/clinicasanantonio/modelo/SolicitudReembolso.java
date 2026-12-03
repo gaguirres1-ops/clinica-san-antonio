@@ -2,13 +2,12 @@ package clinicasanantonio.modelo;
 
 import java.math.BigDecimal;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class SolicitudReembolso {
+public final class SolicitudReembolso {
 
     public static final String PENDIENTE = "Pendiente";
     public static final String APROBADA = "Aprobada";
@@ -17,17 +16,23 @@ public class SolicitudReembolso {
     private static final Map<Integer, SolicitudReembolso> REGISTRO = new LinkedHashMap<>();
 
     private final int idSolicitud;
-    private final LocalDate fechaSolicitud;
+    private final LocalDateTime fechaSolicitud;
     private final BigDecimal montoReembolso;
     private String estado;
     private final Pago pago;
 
-    SolicitudReembolso(int idSolicitud, Pago pago) {
+    public SolicitudReembolso(int idSolicitud, Pago pago) {
         this.idSolicitud = Validacion.entero(idSolicitud, "idSolicitud");
         this.pago = Validacion.obligatorio(pago, "pago");
-        this.fechaSolicitud = LocalDate.now();
+        this.fechaSolicitud = Validacion.ahora();
         this.montoReembolso = Validacion.decimal(pago.getMonto(), 8, 2, "montoReembolso");
         this.estado = PENDIENTE;
+    }
+
+    private void registrar() {
+        if (REGISTRO.containsKey(idSolicitud)) {
+            throw new IllegalArgumentException("Ya existe la solicitud " + idSolicitud + ".");
+        }
         REGISTRO.put(idSolicitud, this);
     }
 
@@ -38,11 +43,31 @@ public class SolicitudReembolso {
                 .orElse(null);
     }
 
+    private static boolean cumpleReglasDeReembolso(Pago pago) {
+        if (pago == null || !Pago.PAGADO.equals(pago.getEstado()) || buscarPorPago(pago.getIdPago()) != null) {
+            return false;
+        }
+        Cita cita = Cita.buscarPorPago(pago);
+        if (cita == null || !Cita.CANCELADA.equals(cita.getEstado())) {
+            return false;
+        }
+        long minutosRestantes = Duration.between(Validacion.ahora(), cita.getHorario().getInicio()).toMinutes();
+        return minutosRestantes > HORAS_MINIMAS_REEMBOLSO * 60;
+    }
+
+    static boolean generarSiCorresponde(Pago pago) {
+        if (!cumpleReglasDeReembolso(pago)) {
+            return false;
+        }
+        new SolicitudReembolso(Validacion.siguienteId(REGISTRO), pago).registrar();
+        return true;
+    }
+
     public int getIdSolicitud() {
         return idSolicitud;
     }
 
-    public LocalDate getFechaSolicitud() {
+    public LocalDateTime getFechaSolicitud() {
         return fechaSolicitud;
     }
 
@@ -59,11 +84,7 @@ public class SolicitudReembolso {
     }
 
     public boolean registrarSolicitud(int idPago) {
-        if (!validarReembolso(idPago)) {
-            return false;
-        }
-        new SolicitudReembolso(Validacion.siguienteId(REGISTRO), Pago.buscar(idPago));
-        return true;
+        return generarSiCorresponde(Pago.buscar(idPago));
     }
 
     public boolean aprobarSolicitud(int idSolicitud) {
@@ -77,16 +98,7 @@ public class SolicitudReembolso {
     }
 
     public boolean validarReembolso(int idPago) {
-        Pago pagoConsultado = Pago.buscar(idPago);
-        if (pagoConsultado == null || !Pago.PAGADO.equals(pagoConsultado.getEstado()) || buscarPorPago(idPago) != null) {
-            return false;
-        }
-        Cita cita = Cita.buscarPorPago(pagoConsultado);
-        if (cita == null || !Cita.CANCELADA.equals(cita.getEstado())) {
-            return false;
-        }
-        long horasRestantes = Duration.between(LocalDateTime.now(), cita.getHorario().getInicio()).toHours();
-        return horasRestantes > HORAS_MINIMAS_REEMBOLSO;
+        return cumpleReglasDeReembolso(Pago.buscar(idPago));
     }
 
     public List<SolicitudReembolso> listarSolicitudes() {

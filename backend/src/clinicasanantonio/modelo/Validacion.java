@@ -2,11 +2,17 @@ package clinicasanantonio.modelo;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Locale;
 import java.util.Map;
 
 final class Validacion {
 
     static final int MAXIMO_ENTERO_9_DIGITOS = 999_999_999;
+    static final ZoneId ZONA_NEGOCIO = ZoneId.of("America/Lima");
+    private static final Locale LOCALE_PERU = Locale.forLanguageTag("es-PE");
 
     private Validacion() {
     }
@@ -46,6 +52,28 @@ final class Validacion {
             throw new IllegalArgumentException(campo + " debe tener exactamente " + cantidad + " dígitos.");
         }
         return limpio;
+    }
+
+    static LocalDateTime ahora() {
+        return LocalDateTime.now(ZONA_NEGOCIO);
+    }
+
+    static LocalDate hoy() {
+        return LocalDate.now(ZONA_NEGOCIO);
+    }
+
+    static String telefono(String valor) {
+        String sinEspacios = valor == null ? null : valor.replaceAll("\s", "");
+        String limpio = digitos(sinEspacios, 9, "telefono");
+        if (limpio.charAt(0) != '9') {
+            throw new IllegalArgumentException("telefono debe empezar con 9.");
+        }
+        return limpio;
+    }
+
+    static String formatoFechaHora(LocalDateTime momento) {
+        String fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", LOCALE_PERU).format(momento).replace(".", "");
+        return fecha + " a las " + java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(momento);
     }
 
     static String correo(String valor, int longitudMaxima) {

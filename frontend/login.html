@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Ingreso al sistema de gestión de citas de la Clínica San Antonio.">
   <meta name="theme-color" content="#0F172A">
-  <title>Iniciar sesión · Clínica San Antonio</title>
+  <title>Login · Clínica San Antonio</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231E3A8A'/%3E%3Cpath d='M17 10h6v7h7v6h-7v7h-6v-7h-7v-6h7z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,117 +13,150 @@
   <link rel="stylesheet" href="css/global.css">
   <link rel="stylesheet" href="css/modules.css">
 </head>
-<body class="acceso">
-  <main class="acceso__distribucion">
-    <section class="acceso__panel" aria-labelledby="tituloAcceso">
-      <a class="acceso__marca" href="login.html">
-        <svg class="marca__logo" viewBox="0 0 40 40" aria-hidden="true">
-          <rect width="40" height="40" rx="11" fill="#1E3A8A"/>
-          <path d="M17 10h6v7h7v6h-7v7h-6v-7h-7v-6h7z" fill="#fff"/>
-        </svg>
-        <strong>Clínica San Antonio</strong>
-      </a>
-
-      <div class="acceso__contenido">
-        <h1 class="acceso__titulo" id="tituloAcceso">Iniciar sesión</h1>
-
-        <div class="acceso__tipos" id="tiposDeAcceso" role="group" aria-label="Tipo de usuario">
-          <button class="acceso__tipo" type="button" data-grupo="paciente" aria-pressed="true">Paciente</button>
-          <button class="acceso__tipo" type="button" data-grupo="personal" aria-pressed="false">Personal</button>
-        </div>
-
-        <div class="aviso aviso--peligro" id="avisoAcceso" role="alert" hidden></div>
-
-        <form class="acceso__formulario" id="formularioIngreso" novalidate>
-          <div class="campo">
-            <label class="campo__etiqueta" for="ingresoIdentificador" id="etiquetaIdentificador">DNI</label>
-            <input class="entrada" id="ingresoIdentificador" name="identificador" type="text" inputmode="numeric" maxlength="8" autocomplete="username" placeholder="8 dígitos" required>
-            <p class="campo__error" data-error-de="identificador" hidden></p>
-          </div>
-          <div class="campo">
-            <label class="campo__etiqueta" for="ingresoContrasena">Contraseña</label>
-            <div class="campo__contrasena">
-              <input class="entrada" id="ingresoContrasena" name="contrasena" type="password" autocomplete="current-password" placeholder="Tu contraseña" required>
-              <button class="campo__ver" type="button" data-accion="mostrar-contrasena" aria-label="Mostrar contraseña" aria-pressed="false"></button>
-            </div>
-            <p class="campo__error" data-error-de="contrasena" hidden></p>
-          </div>
-          <p class="campo__ayuda">DNI de prueba: 11111111 (paciente), 22222222 (médico) y 33333333 (administrador).</p>
-          <button class="boton boton--primario boton--bloque" type="submit">Ingresar</button>
-        </form>
-
-        <form class="acceso__formulario" id="formularioRegistro" novalidate hidden>
-          <div class="acceso__rejilla">
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroDni">DNI</label>
-              <input class="entrada" id="registroDni" name="dni" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="8 dígitos" required>
-              <p class="campo__error" data-error-de="dni" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroNacimiento">Fecha de nacimiento</label>
-              <input class="entrada" id="registroNacimiento" name="fechaNacimiento" type="date" autocomplete="bday" required>
-              <p class="campo__error" data-error-de="fechaNacimiento" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroNombres">Nombres</label>
-              <input class="entrada" id="registroNombres" name="nombres" type="text" autocomplete="given-name" required>
-              <p class="campo__error" data-error-de="nombres" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroApellidos">Apellidos</label>
-              <input class="entrada" id="registroApellidos" name="apellidos" type="text" autocomplete="family-name" required>
-              <p class="campo__error" data-error-de="apellidos" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroSexo">Sexo</label>
-              <select class="entrada" id="registroSexo" name="sexo" required>
-                <option value="">Selecciona</option>
-                <option value="F">Femenino</option>
-                <option value="M">Masculino</option>
-              </select>
-              <p class="campo__error" data-error-de="sexo" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroTelefono">Celular</label>
-              <input class="entrada" id="registroTelefono" name="telefono" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel-national" placeholder="9XX XXX XXX" required>
-              <p class="campo__error" data-error-de="telefono" hidden></p>
-            </div>
-          </div>
-          <div class="campo">
-            <label class="campo__etiqueta" for="registroCorreo">Correo electrónico</label>
-            <input class="entrada" id="registroCorreo" name="correo" type="email" autocomplete="email" required>
-            <p class="campo__error" data-error-de="correo" hidden></p>
-          </div>
-          <div class="acceso__rejilla">
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroContrasena">Contraseña</label>
-              <div class="campo__contrasena">
-                <input class="entrada" id="registroContrasena" name="contrasena" type="password" autocomplete="new-password" required>
-                <button class="campo__ver" type="button" data-accion="mostrar-contrasena" aria-label="Mostrar contraseña" aria-pressed="false"></button>
-              </div>
-              <p class="campo__ayuda">Mínimo 8 caracteres, con letras y números.</p>
-              <p class="campo__error" data-error-de="contrasena" hidden></p>
-            </div>
-            <div class="campo">
-              <label class="campo__etiqueta" for="registroConfirmacion">Confirmar contraseña</label>
-              <input class="entrada" id="registroConfirmacion" name="confirmacion" type="password" autocomplete="new-password" required>
-              <p class="campo__error" data-error-de="confirmacion" hidden></p>
-            </div>
-          </div>
-          <button class="boton boton--primario boton--bloque" type="submit">Crear cuenta</button>
-        </form>
-
-        <p class="acceso__alterno" id="alternoAcceso"></p>
-      </div>
-    </section>
-
-    <aside class="acceso__lateral" aria-hidden="true">
-      <svg class="acceso__simbolo" viewBox="0 0 40 40">
-        <rect width="40" height="40" rx="11" fill="rgba(255,255,255,.1)"/>
+<body class="login">
+  <header class="login__cabecera">
+    <a class="login__marca" href="login.html" aria-label="Clínica San Antonio, ir al login">
+      <svg class="marca__logo" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#1E3A8A"/>
         <path d="M17 10h6v7h7v6h-7v7h-6v-7h-7v-6h7z" fill="#fff"/>
       </svg>
-      <p class="acceso__lema">Tu salud, nuestra prioridad</p>
-    </aside>
+      <strong>Clínica San Antonio</strong>
+    </a>
+  </header>
+
+  <main class="login__distribucion">
+    <div class="login__ilustracion" aria-hidden="true">
+      <svg viewBox="0 0 520 440" role="img" focusable="false">
+        <ellipse cx="270" cy="240" rx="230" ry="190" fill="#EFF4FF"/>
+        <path d="M340 70c70 10 130 70 130 150 0 90-80 150-170 150-60 0-90-30-120-70 70 10 120-40 130-100 10-60-10-110 30-130z" fill="#D6E2FB"/>
+        <rect x="70" y="120" width="190" height="150" rx="18" fill="#fff" stroke="#D6E2FB" stroke-width="2"/>
+        <rect x="70" y="120" width="190" height="42" rx="18" fill="#0F172A"/>
+        <rect x="70" y="144" width="190" height="18" fill="#0F172A"/>
+        <circle cx="98" cy="141" r="5" fill="#fff" opacity=".7"/>
+        <circle cx="116" cy="141" r="5" fill="#fff" opacity=".7"/>
+        <g fill="#D6E2FB">
+          <rect x="90" y="180" width="26" height="20" rx="6"/><rect x="128" y="180" width="26" height="20" rx="6"/>
+          <rect x="166" y="180" width="26" height="20" rx="6"/><rect x="204" y="180" width="26" height="20" rx="6"/>
+          <rect x="90" y="212" width="26" height="20" rx="6"/><rect x="166" y="212" width="26" height="20" rx="6"/>
+          <rect x="204" y="212" width="26" height="20" rx="6"/>
+        </g>
+        <rect x="128" y="212" width="26" height="20" rx="6" fill="#2563EB"/>
+        <path d="m136 222 5 5 9-10" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="236" y="250" width="200" height="104" rx="18" fill="#fff" stroke="#D6E2FB" stroke-width="2"/>
+        <path d="M254 306h34l12-30 20 54 18-42 10 18h72" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="398" cy="150" r="58" fill="#1E3A8A"/>
+        <path d="M388 120h20v20h20v20h-20v20h-20v-20h-20v-20h20z" fill="#fff"/>
+        <circle cx="446" cy="96" r="9" fill="#2563EB"/>
+        <circle cx="60" cy="330" r="14" fill="#D6E2FB"/>
+        <circle cx="500" cy="270" r="7" fill="#2563EB" opacity=".5"/>
+      </svg>
+      <p class="login__lema">Tu salud, nuestra prioridad</p>
+    </div>
+
+    <section class="login__tarjeta" aria-labelledby="tituloAcceso">
+      <div class="login__encabezado">
+        <h1 class="login__titulo" id="tituloAcceso">Login</h1>
+        <div class="login__tipos" id="tiposDeAcceso" role="tablist" aria-label="Tipo de usuario">
+          <button class="login__tipo" type="button" role="tab" id="tipo-paciente" data-grupo="paciente" aria-selected="true" aria-controls="formularioIngreso" tabindex="0">Paciente</button>
+          <button class="login__tipo" type="button" role="tab" id="tipo-medico" data-grupo="medico" aria-selected="false" aria-controls="formularioIngreso" tabindex="-1">Médico</button>
+          <button class="login__tipo" type="button" role="tab" id="tipo-administrador" data-grupo="administrador" aria-selected="false" aria-controls="formularioIngreso" tabindex="-1">Administrador</button>
+        </div>
+      </div>
+
+      <div class="aviso aviso--peligro" id="avisoAcceso" role="alert" aria-live="assertive" hidden></div>
+      <p class="login__conectando" id="avisoConexion" role="status" aria-live="polite" hidden>
+        <span class="giro" aria-hidden="true"></span>
+        Conectando con el servidor… la primera vez puede tardar hasta un minuto.
+      </p>
+
+      <form class="login__formulario" id="formularioIngreso" role="tabpanel" aria-labelledby="tipo-paciente" novalidate>
+        <div class="campo" id="campoTipoDocumento">
+          <label class="campo__etiqueta" for="ingresoTipoDocumento">Tipo de documento</label>
+          <select class="entrada" id="ingresoTipoDocumento" name="tipoDocumento">
+            <option value="DNI" selected>DNI</option>
+            <option value="CE" disabled>Carné de extranjería (no disponible)</option>
+            <option value="PAS" disabled>Pasaporte (no disponible)</option>
+          </select>
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="ingresoIdentificador" id="etiquetaIdentificador">Número de documento</label>
+          <input class="entrada" id="ingresoIdentificador" name="identificador" type="text" inputmode="numeric" maxlength="8" autocomplete="username" placeholder="8 dígitos" aria-describedby="errorIdentificador" required>
+          <p class="campo__error" id="errorIdentificador" data-error-de="identificador" hidden></p>
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="ingresoContrasena">Contraseña</label>
+          <div class="campo__contrasena">
+            <input class="entrada" id="ingresoContrasena" name="contrasena" type="password" autocomplete="current-password" placeholder="Tu contraseña" aria-describedby="errorContrasena" required>
+            <button class="campo__ver" type="button" data-accion="mostrar-contrasena" aria-label="Mostrar contraseña" aria-pressed="false"></button>
+          </div>
+          <p class="campo__error" id="errorContrasena" data-error-de="contrasena" hidden></p>
+        </div>
+        <button class="boton boton--primario boton--bloque login__enviar" type="submit">Iniciar</button>
+      </form>
+
+      <form class="login__formulario" id="formularioRegistro" novalidate hidden>
+        <div class="login__rejilla">
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroDni">DNI</label>
+            <input class="entrada" id="registroDni" name="dni" type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="8 dígitos" required>
+            <p class="campo__error" data-error-de="dni" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroNacimiento">Fecha de nacimiento</label>
+            <input class="entrada" id="registroNacimiento" name="fechaNacimiento" type="date" autocomplete="bday" required>
+            <p class="campo__error" data-error-de="fechaNacimiento" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroNombres">Nombres</label>
+            <input class="entrada" id="registroNombres" name="nombres" type="text" autocomplete="given-name" required>
+            <p class="campo__error" data-error-de="nombres" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroApellidos">Apellidos</label>
+            <input class="entrada" id="registroApellidos" name="apellidos" type="text" autocomplete="family-name" required>
+            <p class="campo__error" data-error-de="apellidos" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroSexo">Sexo</label>
+            <select class="entrada" id="registroSexo" name="sexo" required>
+              <option value="">Selecciona</option>
+              <option value="F">Femenino</option>
+              <option value="M">Masculino</option>
+            </select>
+            <p class="campo__error" data-error-de="sexo" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroTelefono">Celular</label>
+            <input class="entrada" id="registroTelefono" name="telefono" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel-national" placeholder="9XX XXX XXX" required>
+            <p class="campo__error" data-error-de="telefono" hidden></p>
+          </div>
+        </div>
+        <div class="campo">
+          <label class="campo__etiqueta" for="registroCorreo">Correo electrónico</label>
+          <input class="entrada" id="registroCorreo" name="correo" type="email" autocomplete="email" required>
+          <p class="campo__error" data-error-de="correo" hidden></p>
+        </div>
+        <div class="login__rejilla">
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroContrasena">Contraseña</label>
+            <div class="campo__contrasena">
+              <input class="entrada" id="registroContrasena" name="contrasena" type="password" autocomplete="new-password" required>
+              <button class="campo__ver" type="button" data-accion="mostrar-contrasena" aria-label="Mostrar contraseña" aria-pressed="false"></button>
+            </div>
+            <p class="campo__ayuda">Mínimo 8 caracteres, con letras y números.</p>
+            <p class="campo__error" data-error-de="contrasena" hidden></p>
+          </div>
+          <div class="campo">
+            <label class="campo__etiqueta" for="registroConfirmacion">Confirmar contraseña</label>
+            <input class="entrada" id="registroConfirmacion" name="confirmacion" type="password" autocomplete="new-password" required>
+            <p class="campo__error" data-error-de="confirmacion" hidden></p>
+          </div>
+        </div>
+        <button class="boton boton--primario boton--bloque login__enviar" type="submit">Crear cuenta</button>
+      </form>
+
+      <p class="login__alterno" id="alternoAcceso" hidden></p>
+    </section>
   </main>
 
   <script type="module" src="js/acceso.js"></script>

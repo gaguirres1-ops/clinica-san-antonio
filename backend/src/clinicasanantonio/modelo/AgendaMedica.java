@@ -40,6 +40,13 @@ public final class AgendaMedica {
         return horarios.stream().filter(horario -> horario.getIdHorario() == idHorario).findFirst().orElse(null);
     }
 
+    static AgendaMedica buscarPorHorario(int idHorario) {
+        return REGISTRO.values().stream()
+                .filter(agenda -> agenda.buscarHorario(idHorario) != null)
+                .findFirst()
+                .orElse(null);
+    }
+
     private static AgendaMedica exigir(int idMedico) {
         AgendaMedica agenda = buscar(idMedico);
         if (agenda == null) {
@@ -112,7 +119,7 @@ public final class AgendaMedica {
         }
         boolean solapado = agenda.horarios.stream().anyMatch(horario -> horario.getFecha().equals(fecha)
                 && horario.getHoraInicio().isBefore(horaFin) && horaInicio.isBefore(horario.getHoraFin()));
-        if (fecha.isBefore(LocalDate.now()) || solapado) {
+        if (fecha.isBefore(Validacion.hoy()) || solapado) {
             return false;
         }
         try {

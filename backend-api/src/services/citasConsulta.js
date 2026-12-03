@@ -1,0 +1,281 @@
+import { consultar } from '../db.js';
+import { errorDeValidacion, noEncontrado, sinPermiso } from '../errores.js';
+import {
+  especialidadesDe,
+  estadoDePagoVisible,
+  serializarMedico,
+  serializarPaciente,
+} from '../formato.js';
+import { SQL_AHORA_LIMA, SQL_HOY_LIMA } from '../tiempo.js';
+import * as v from '../validacion.js';
+
+export const ESTADOS_ACTIVOS = ['Pendiente de pago', 'Confirmada', 'Reprogramada'];
+export const EJECUTOR_POOL = { query: (texto, parametros) => consultar(texto, parametros) };
+
+const ESTADOS_VALIDOS = ['Pendiente de pago', 'Confirmada', 'Reprogramada', 'Atendida', 'Cancelada'];
+
+const SQL_DESDE = `
+  from cita c
+  join horario h on h.id_horario = c.id_horario
+  join paciente pa on pa.id_paciente = c.id_paciente
+  join usuario pu on pu.id_usuario = pa.id_paciente
+  join medico me on me.id_medico = c.id_medico
+  join usuario mu on mu.id_usuario = me.id_medico
+  left join pago pg on pg.id_cita = c.id_cita
+  left join solicitud_reembolso sr on sr.id_pago = pg.id_pago
+  left join diagnostico d on d.id_cita = c.id_cita`;
+
+const SQL_COLUMNAS = `
+  select c.id_cita, c.id_paciente, c.id_medico, c.id_horario, c.motivo, c.fecha_registro, c.estado,
+         c.fecha_limite_pago, c.reprogramada, c.fecha_cancelacion,
+         h.fecha, to_char(h.hora_inicio, 'HH24:MI') as hora,
+         (extract(epoch from (h.hora_fin - h.hora_inicio)) / 60)::int as duracion,
+         pu.nombres as pac_nombres, pu.apellidos as pac_apellidos, pu.dni as pac_dni,
+         pu.telefono as pac_telefono, pu.correo as pac_correo,
+         pa.fecha_nacimiento, pa.sexo, pa.seguro, pa.alergias, pa.direccion,
+         mu.nombres as med_nombres, mu.apellidos as med_apellidos, mu.estado as med_estado,
+         me.titulo, me.nro_colegiatura, me.rne, me.tarifa, me.consultorio,
+         ${especialidadesDe('c.id_medico')} as especialidades,
+         pg.id_pago, pg.metodo_pago, pg.monto, pg.fecha_pago, pg.estado as pago_estado, pg.codigo_transaccion,
+         sr.estado as reembolso_estado,
+         d.id_diagnostico, d.descripcion as diag_descripcion, d.codigo_cie10, d.tratamiento, d.indicaciones,
+         d.informacion_clinica, d.fecha_registro as diag_fecha`;
+
+function serializarDiagnostico(fila) {
+  if (!fila.id_diagnostico) return null;
+  return {
+    id: fila.id_diagnostico,
+    citaId: fila.id_cita,
+    pacienteId: fila.id_paciente,
+    medicoId: fila.id_medico,
+    fecha: fila.fecha,
+    diagnostico: fila.diag_descripcion,
+    codigoCie10: fila.codigo_cie10,
+    tratamiento: fila.tratamiento,
+    indicaciones: fila.indicaciones,
+    observaciones: fila.informacion_clinica,
+    registradoEn: fila.diag_fecha,
+  };
+}
+
+function serializarPago(fila) {
+  if (!fila.id_pago) return null;
+  return {
+    id: fila.id_pago,
+    citaId: fila.id_cita,
+    monto: fila.monto,
+    metodo: fila.metodo_pago,
+    estado: estadoDePagoVisible(fila.pago_estado, fila.reembolso_estado),
+    transaccion: fila.codigo_transaccion,
+    fechaPago: fila.fecha_pago,
+    fechaLimite: fila.fecha_limite_pago,
+  };
+}
+
+export function serializarCita(fila, eventos = []) {
+  const medico = serializarMedico({
+    id_medico: fila.id_medico,
+    titulo: fila.titulo,
+    nombres: fila.med_nombres,
+    apellidos: fila.med_apellidos,
+    nro_colegiatura: fila.nro_colegiatura,
+    rne: fila.rne,
+    tarifa: fila.tarifa,
+    consultorio: fila.consultorio,
+    estado: fila.med_estado,
+    especialidades: fila.especialidades,
+  });
+  return {
+    id: fila.id_cita,
+    pacienteId: fila.id_paciente,
+    medicoId: fila.id_medico,
+    especialidadId: medico.especialidadId,
+    horarioId: fila.id_horario,
+    fecha: fila.fecha,
+    hora: fila.hora,
+    duracionMinutos: fila.duracion,
+    consultorio: fila.consultorio,
+    motivo: fila.motivo,
+    estado: fila.estado,
+    creadaEn: fila.fecha_registro,
+    reprogramada: fila.reprogramada,
+    reprogramaciones: fila.reprogramada ? 1 : 0,
+    fechaLimitePago: fila.fecha_limite_pago,
+    canceladaEn: fila.fecha_cancelacion,
+    paciente: serializarPaciente({
+      id_paciente: fila.id_paciente,
+      nombres: fila.pac_nombres,
+      apellidos: fila.pac_apellidos,
+      dni: fila.pac_dni,
+      telefono: fila.pac_telefono,
+      correo: fila.pac_correo,
+      fecha_nacimiento: fila.fecha_nacimiento,
+      sexo: fila.sexo,
+      seguro: fila.seguro,
+      alergias: fila.alergias,
+      direccion: fila.direccion,
+    }),
+    medico,
+    pago: serializarPago(fila),
+    diagnostico: serializarDiagnostico(fila),
+    eventos,
+  };
+}
+
+async function cargarEventos(ejecutor, idsDeCitas) {
+  if (!idsDeCitas.length) return new Map();
+  const { rows } = await ejecutor.query(
+    `select id_cita, fecha, descripcion, actor
+       from cita_evento where id_cita = any($1::int[]) order by fecha, id_evento`,
+    [idsDeCitas],
+  );
+  const porCita = new Map();
+  for (const fila of rows) {
+    const lista = porCita.get(fila.id_cita) ?? [];
+    lista.push({ fecha: fila.fecha, descripcion: fila.descripcion, actor: fila.actor });
+    porCita.set(fila.id_cita, lista);
+  }
+  return porCita;
+}
+
+export function puedeVerCita(cita, usuario) {
+  if (usuario.rol === 'administrador') return true;
+  if (usuario.rol === 'paciente') return cita.pacienteId === usuario.id;
+  if (usuario.rol === 'medico') return cita.medicoId === usuario.id;
+  return false;
+}
+
+export async function obtenerCitaDetallada(ejecutor, citaId) {
+  const { rows: [fila] } = await ejecutor.query(`${SQL_COLUMNAS} ${SQL_DESDE} where c.id_cita = $1`, [citaId]);
+  if (!fila) return null;
+  const eventos = await cargarEventos(ejecutor, [citaId]);
+  return serializarCita(fila, eventos.get(citaId) ?? []);
+}
+
+export async function obtenerCitaVisible(usuario, citaId) {
+  const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
+  if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
+  if (!puedeVerCita(cita, usuario)) throw sinPermiso('La cita no pertenece al perfil activo.');
+  return cita;
+}
+
+export async function listarEventos(usuario, citaId) {
+  const cita = await obtenerCitaVisible(usuario, citaId);
+  return { datos: cita.eventos };
+}
+
+function construirFiltros(usuario, consulta) {
+  const condiciones = [];
+  const parametros = [];
+  const agregar = (sql, valor) => {
+    parametros.push(valor);
+    condiciones.push(sql.replace('?', `$${parametros.length}`));
+  };
+
+  if (usuario.rol === 'paciente') agregar('c.id_paciente = ?', usuario.id);
+  if (usuario.rol === 'medico') agregar('c.id_medico = ?', usuario.id);
+
+  const medicoId = v.entero(consulta.medicoId, { campo: 'medicoId', etiqueta: 'El médico', opcional: true });
+  const pacienteId = v.entero(consulta.pacienteId, { campo: 'pacienteId', etiqueta: 'El paciente', opcional: true });
+  if (medicoId && usuario.rol === 'administrador') agregar('c.id_medico = ?', medicoId);
+  if (pacienteId && usuario.rol !== 'paciente') agregar('c.id_paciente = ?', pacienteId);
+
+  const estado = v.opcionDeLista(consulta.estado, ESTADOS_VALIDOS, { campo: 'estado', etiqueta: 'El estado', opcional: true });
+  if (estado) agregar('c.estado = ?', estado);
+  if (v.booleanoDeConsulta(consulta.activas)) agregar('c.estado = any(?::text[])', ESTADOS_ACTIVOS);
+  if (v.booleanoDeConsulta(consulta.futuras)) condiciones.push(`(h.fecha + h.hora_inicio) > ${SQL_AHORA_LIMA}`);
+
+  const desde = v.fechaIso(consulta.desde, { campo: 'desde', etiqueta: 'La fecha inicial', opcional: true });
+  const hasta = v.fechaIso(consulta.hasta, { campo: 'hasta', etiqueta: 'La fecha final', opcional: true });
+  if (desde) agregar('h.fecha >= ?::date', desde);
+  if (hasta) agregar('h.fecha <= ?::date', hasta);
+
+  if (v.booleanoDeConsulta(consulta.atendibles)) {
+    if (usuario.rol === 'paciente') throw errorDeValidacion('Solo el personal puede consultar las citas por atender.', 'atendibles');
+    condiciones.push(`c.estado in ('Confirmada', 'Reprogramada') and d.id_diagnostico is null and h.fecha <= ${SQL_HOY_LIMA}`);
+  }
+  return { condiciones, parametros };
+}
+
+export async function listarCitas(usuario, consulta) {
+  const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 100, limiteMaximo: 200 });
+  const { condiciones, parametros } = construirFiltros(usuario, consulta);
+  const donde = condiciones.length ? `where ${condiciones.join(' and ')}` : '';
+  const orden = consulta.orden === 'desc' ? 'desc' : 'asc';
+
+  const { rows: [conteo] } = await consultar(`select count(*)::int as total ${SQL_DESDE} ${donde}`, parametros);
+  const { rows } = await consultar(
+    `${SQL_COLUMNAS} ${SQL_DESDE} ${donde}
+      order by h.fecha ${orden}, h.hora_inicio ${orden}, c.id_cita ${orden}
+      limit $${parametros.length + 1} offset $${parametros.length + 2}`,
+    [...parametros, limite, desplazamiento],
+  );
+  const eventos = await cargarEventos(EJECUTOR_POOL, rows.map((fila) => fila.id_cita));
+  return {
+    datos: rows.map((fila) => serializarCita(fila, eventos.get(fila.id_cita) ?? [])),
+    total: conteo.total,
+    limite,
+    desplazamiento,
+  };
+}
+
+export async function listarMedicosCompatibles(citaId) {
+  const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
+  if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
+  const { rows } = await consultar(
+    `select m.id_medico, m.nro_colegiatura, m.rne, m.titulo, m.tarifa, m.consultorio, u.nombres, u.apellidos, u.estado,
+            ${especialidadesDe('m.id_medico')} as especialidades, hd.id_horario as horario_id
+       from medico m
+       join usuario u on u.id_usuario = m.id_medico
+       join agenda_medica a on a.id_medico = m.id_medico
+       join horario hd on hd.id_agenda = a.id_agenda and hd.fecha = $2::date and hd.hora_inicio = $3::time
+      where m.id_medico <> $1 and u.estado = 'activo'
+        and hd.estado = 'disponible' and (hd.fecha + hd.hora_inicio) > ${SQL_AHORA_LIMA}
+        and exists (select 1 from medico_especialidad ma
+                      join medico_especialidad mb on mb.id_especialidad = ma.id_especialidad
+                     where ma.id_medico = m.id_medico and mb.id_medico = $1)
+      order by u.apellidos, u.nombres`,
+    [cita.medicoId, cita.fecha, cita.hora],
+  );
+  return { datos: rows.map((fila) => ({ ...serializarMedico(fila), horarioId: fila.horario_id })) };
+}
+
+export async function listarHistorialDelPaciente(usuario, pacienteId, consulta) {
+  if (usuario.rol === 'paciente' && usuario.id !== pacienteId) throw sinPermiso();
+  if (usuario.rol === 'medico') {
+    const { rows: [relacion] } = await consultar(
+      'select 1 as existe from cita where id_paciente = $1 and id_medico = $2 limit 1',
+      [pacienteId, usuario.id],
+    );
+    if (!relacion) throw sinPermiso('Solo puedes consultar el historial de tus pacientes.');
+  }
+  const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 20, limiteMaximo: 100 });
+  const { rows } = await consultar(
+    `select d.id_diagnostico, d.id_cita, c.id_paciente, c.id_medico, h.fecha, d.descripcion, d.codigo_cie10,
+            d.tratamiento, d.indicaciones, d.informacion_clinica, d.fecha_registro
+       from diagnostico d
+       join cita c on c.id_cita = d.id_cita
+       join horario h on h.id_horario = c.id_horario
+      where c.id_paciente = $1
+      order by h.fecha desc, d.id_diagnostico desc
+      limit $2 offset $3`,
+    [pacienteId, limite, desplazamiento],
+  );
+  return {
+    datos: rows.map((fila) => ({
+      id: fila.id_diagnostico,
+      pacienteId: fila.id_paciente,
+      medicoId: fila.id_medico,
+      citaId: fila.id_cita,
+      fecha: fila.fecha,
+      diagnostico: fila.descripcion,
+      codigoCie10: fila.codigo_cie10,
+      tratamiento: fila.tratamiento,
+      indicaciones: fila.indicaciones,
+      observaciones: fila.informacion_clinica,
+      registradoEn: fila.fecha_registro,
+    })),
+    limite,
+    desplazamiento,
+  };
+}

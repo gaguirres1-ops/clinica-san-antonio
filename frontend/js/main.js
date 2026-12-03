@@ -1,4 +1,5 @@
 import * as storage from './core/storage.js';
+import { cerrarSesion } from './core/autenticacion.js';
 import {
   alCambiarRuta,
   construirHash,
@@ -77,7 +78,10 @@ function renderizarMenuRol() {
         <span class="menu-rol__texto"><strong>${escaparHtml(rol.etiqueta)}</strong><small>${escaparHtml(usuario?.nombre ?? '')}</small></span>
         ${rol.id === sesion.rol ? icono('check') : ''}
       </button>`;
-  }).join('')}`;
+  }).join('')}
+    <button class="menu-rol__opcion" type="button" role="menuitem" data-accion="cerrar-sesion">
+      <span class="menu-rol__texto"><strong>Cerrar sesión</strong></span>
+    </button>`;
 }
 
 function alternarMenuRol(abrir = elementos.menuRol.hidden) {
@@ -233,6 +237,10 @@ function registrarEventosDelShell() {
   elementos.menuRol.addEventListener('click', (evento) => {
     const opcion = evento.target.closest('[data-rol]');
     if (opcion) cambiarRol(opcion.dataset.rol);
+    if (evento.target.closest('[data-accion="cerrar-sesion"]')) {
+      cerrarSesion();
+      location.replace('login.html');
+    }
   });
 
   document.addEventListener('click', (evento) => {

@@ -1,13 +1,11 @@
 import * as storage from './storage.js';
 import { hoyISO } from './fechas.js';
-
-export const DNI_DE_PRUEBA = Object.freeze(['11111111', '22222222', '33333333']);
-export const REGISTRO_HABILITADO = false;
+import { ErrorDeApi, eliminarToken, guardarToken, leerToken, solicitar } from './api.js';
 
 const LONGITUD_DNI = 8;
 const LONGITUD_MINIMA_CONTRASENA = 8;
-const ERROR_DNI_NO_HABILITADO = `DNI no habilitado. Para las pruebas usa ${DNI_DE_PRUEBA.join(', ')}.`;
-const ERROR_CREDENCIALES = 'Las credenciales no son correctas.';
+const COLECCION_POR_ROL = { paciente: 'pacientes', medico: 'medicos', administrador: 'administradores' };
+const ERROR_CUENTA_NO_RECONOCIDA = 'Tu cuenta es válida, pero este panel aún no la reconoce. Usa una cuenta de demostración.';
 
 export class ErrorDeAcceso extends Error {
   constructor(mensaje, campo = null) {
@@ -27,49 +25,6 @@ export function validarContrasena(contrasena) {
   return '';
 }
 
-export async function calcularCredencial(dni, contrasena) {
-  const datos = new TextEncoder().encode(`${dni}:${contrasena}`);
-  const huella = await crypto.subtle.digest('SHA-256', datos);
-  return [...new Uint8Array(huella)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function buscarCuenta(identificador, grupo) {
-  if (grupo === 'paciente') {
-    const paciente = storage.buscar('pacientes', (item) => item.dni === identificador);
-    return paciente && { registro: paciente, rol: 'paciente' };
-  }
-  const candidatos = [{ coleccion: 'medicos', rol: 'medico' }, { coleccion: 'administradores', rol: 'administrador' }];
-  for (const { coleccion, rol } of candidatos) {
-    const registro = storage.buscar(coleccion, (item) => item.dni === identificador);
-    if (registro) return { registro, rol };
-  }
-  return null;
-}
-
-function existeDniRegistrado(dni) {
-  return ['pacientes', 'medicos', 'administradores'].some((coleccion) => storage.buscar(coleccion, (item) => item.dni === dni));
-}
-
-function abrirSesion(rol, usuarioId) {
-  const sesion = { rol, usuarios: { [rol]: usuarioId } };
-  storage.guardarSesion(sesion);
-  return sesion;
-}
-
-export async function iniciarSesion({ identificador, contrasena, grupo }) {
-  if (!esDniValido(identificador)) throw new ErrorDeAcceso(`El DNI debe tener ${LONGITUD_DNI} dígitos.`, 'identificador');
-  if (!DNI_DE_PRUEBA.includes(identificador)) throw new ErrorDeAcceso(ERROR_DNI_NO_HABILITADO, 'identificador');
-  if (!contrasena) throw new ErrorDeAcceso('Ingresa tu contraseña.', 'contrasena');
-
-  const cuenta = buscarCuenta(identificador, grupo);
-  const credencial = cuenta && await calcularCredencial(cuenta.registro.dni, contrasena);
-  if (!cuenta || cuenta.registro.credencial !== credencial) throw new ErrorDeAcceso(ERROR_CREDENCIALES);
-  if (cuenta.rol === 'medico' && !cuenta.registro.activo) {
-    throw new ErrorDeAcceso('Tu cuenta no está activa. Comunícate con administración.');
-  }
-  return abrirSesion(cuenta.rol, cuenta.registro.id);
-}
-
 export function validarDatosDeRegistro(datos) {
   const errores = {};
   if (!esDniValido(datos.dni)) errores.dni = `El DNI debe tener ${LONGITUD_DNI} dígitos.`;
@@ -87,30 +42,79 @@ export function validarDatosDeRegistro(datos) {
   return errores;
 }
 
-export async function registrarPaciente(datos) {
+function traducirError(error) {
+  if (!(error instanceof ErrorDeApi)) return error;
+  const camposDeEntrada = { dni: 'dni', contrasena: 'contrasena', correo: 'correo', telefono: 'telefono' };
+  return new ErrorDeAcceso(error.message, camposDeEntrada[error.campo] ?? null);
+}
+
+// TEMPORAL: se elimina al migrar el frontend a la API
+function abrirSesionLegada(usuario) {
+  const registro = storage.buscar(COLECCION_POR_ROL[usuario.rol], (item) => item.dni === usuario.dni);
+  if (!registro) throw new ErrorDeAcceso(ERROR_CUENTA_NO_RECONOCIDA);
+  const sesion = { rol: usuario.rol, usuarios: { [usuario.rol]: registro.id } };
+  storage.guardarSesion(sesion);
+  return sesion;
+}
+
+function abrirSesion(respuesta) {
+  guardarToken(respuesta.token);
+  try {
+    return abrirSesionLegada(respuesta.usuario);
+  } catch (error) {
+    cerrarSesion();
+    throw error;
+  }
+}
+
+export async function iniciarSesion({ identificador, contrasena, grupo, alTardar }) {
+  if (!esDniValido(identificador)) throw new ErrorDeAcceso(`El DNI debe tener ${LONGITUD_DNI} dígitos.`, 'identificador');
+  if (!contrasena) throw new ErrorDeAcceso('Ingresa tu contraseña.', 'contrasena');
+  try {
+    const respuesta = await solicitar('POST', '/auth/login', { cuerpo: { dni: identificador, contrasena, grupo }, alTardar });
+    return abrirSesion(respuesta);
+  } catch (error) {
+    throw traducirError(error);
+  }
+}
+
+export async function registrarPaciente(datos, { alTardar } = {}) {
   const errores = validarDatosDeRegistro(datos);
   const [primerCampo] = Object.keys(errores);
   if (primerCampo) throw new ErrorDeAcceso(errores[primerCampo], primerCampo);
-  if (!DNI_DE_PRUEBA.includes(datos.dni)) throw new ErrorDeAcceso(ERROR_DNI_NO_HABILITADO, 'dni');
-  if (existeDniRegistrado(datos.dni)) {
-    throw new ErrorDeAcceso('Este DNI ya tiene una cuenta. Inicia sesión.', 'dni');
+  try {
+    const respuesta = await solicitar('POST', '/auth/registro', {
+      cuerpo: {
+        dni: datos.dni,
+        nombres: datos.nombres,
+        apellidos: datos.apellidos,
+        fechaNacimiento: datos.fechaNacimiento,
+        sexo: datos.sexo,
+        telefono: datos.telefono.replace(/\s/g, ''),
+        correo: datos.correo.toLowerCase(),
+        contrasena: datos.contrasena,
+        confirmacion: datos.confirmacion,
+      },
+      alTardar,
+    });
+    return abrirSesion(respuesta);
+  } catch (error) {
+    throw traducirError(error);
   }
+}
 
-  const credencial = await calcularCredencial(datos.dni, datos.contrasena);
-  const paciente = storage.insertar('pacientes', {
-    nombre: `${datos.nombres} ${datos.apellidos}`,
-    dni: datos.dni,
-    credencial,
-    fechaNacimiento: datos.fechaNacimiento,
-    sexo: datos.sexo,
-    telefono: datos.telefono.replace(/\s/g, '').replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3'),
-    correo: datos.correo.toLowerCase(),
-    seguro: 'Particular',
-    alergias: 'Ninguna conocida',
-  });
-  return abrirSesion('paciente', paciente.id);
+export async function recuperarSesion({ alTardar } = {}) {
+  if (!leerToken()) return null;
+  try {
+    const { usuario } = await solicitar('GET', '/auth/me', { alTardar });
+    return abrirSesionLegada(usuario);
+  } catch {
+    cerrarSesion();
+    return null;
+  }
 }
 
 export function cerrarSesion() {
+  eliminarToken();
   storage.cerrarSesionGuardada();
 }

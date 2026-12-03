@@ -1,3 +1,6 @@
 
 CLAUDE.md
 .claude/
+.env
+node_modules/
+docs/CREDENCIALES_DEMO.txt

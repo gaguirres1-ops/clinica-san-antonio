@@ -67,7 +67,7 @@ public class Horario {
     }
 
     public boolean estaDisponible() {
-        return DISPONIBLE.equals(estado) && getInicio().isAfter(LocalDateTime.now());
+        return DISPONIBLE.equals(estado) && getInicio().isAfter(Validacion.ahora());
     }
 
     public void cambiarEstado(String estado) {

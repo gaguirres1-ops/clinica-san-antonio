@@ -29,7 +29,7 @@ public abstract class Usuario {
         this.nombres = Validacion.texto(nombres, 50, "nombres");
         this.apellidos = Validacion.texto(apellidos, 50, "apellidos");
         this.dni = Validacion.digitos(dni, 8, "dni");
-        this.telefono = Validacion.digitos(telefono, 9, "telefono");
+        this.telefono = Validacion.telefono(telefono);
         this.correo = Validacion.correo(correo, 80);
         this.contrasena = Validacion.texto(contrasena, 60, "contrasena");
         this.estado = ACTIVO;
@@ -145,7 +145,7 @@ public abstract class Usuario {
         try {
             String nuevosNombres = Validacion.texto(datos.getOrDefault("nombres", nombres), 50, "nombres");
             String nuevosApellidos = Validacion.texto(datos.getOrDefault("apellidos", apellidos), 50, "apellidos");
-            String nuevoTelefono = Validacion.digitos(datos.getOrDefault("telefono", telefono), 9, "telefono");
+            String nuevoTelefono = Validacion.telefono(datos.getOrDefault("telefono", telefono));
             String nuevoCorreo = Validacion.correo(datos.getOrDefault("correo", correo), 80);
             if (correoEnUso(nuevoCorreo, idUsuario)) {
                 return false;

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: clinica-san-antonio-api
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: backend-api
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: REGISTRO_HABILITADO
+        value: "false"
