@@ -1,12 +1,11 @@
 import * as storage from './core/storage.js';
-import { cerrarSesion } from './core/autenticacion.js';
+import { cerrarSesion, haySesionActiva, usuarioAutenticado } from './core/autenticacion.js';
 import {
   alCambiarRuta,
   construirHash,
   iniciarNavegacion,
   leerRutaActual,
   navegar,
-  puedeAcceder,
   refrescarVista,
   registrarRutas,
   rutasDelMenu,
@@ -54,6 +53,12 @@ const elementos = {
   botonRestablecer: document.getElementById('botonRestablecer'),
 };
 
+const sesionActiva = haySesionActiva();
+if (!sesionActiva) {
+  cerrarSesion();
+  location.replace('login.html');
+}
+
 let sesion = storage.obtenerSesion();
 
 function obtenerContexto() {
@@ -61,7 +66,7 @@ function obtenerContexto() {
 }
 
 function renderizarUsuario() {
-  const usuario = usuarioDeSesion(sesion);
+  const usuario = usuarioAutenticado() ?? usuarioDeSesion(sesion);
   elementos.usuarioIniciales.textContent = obtenerIniciales(usuario?.nombre ?? '');
   elementos.usuarioNombre.textContent = usuario?.nombre ?? 'Usuario';
   elementos.usuarioDetalle.textContent = `${ROLES[sesion.rol].etiqueta} · ${usuario?.detalle ?? ''}`;
@@ -69,16 +74,6 @@ function renderizarUsuario() {
 
 function renderizarMenuRol() {
   elementos.menuRol.innerHTML = `
-    <p class="menu-rol__titulo">Cambiar perfil</p>
-    ${Object.values(ROLES).map((rol) => {
-    const usuario = usuarioDeSesion(storage.crearSesionDemo(rol.id));
-    return `
-      <button class="menu-rol__opcion" type="button" role="menuitemradio" aria-checked="${rol.id === sesion.rol}" data-rol="${escaparHtml(rol.id)}">
-        <span class="avatar avatar--claro" aria-hidden="true">${escaparHtml(obtenerIniciales(usuario?.nombre ?? ''))}</span>
-        <span class="menu-rol__texto"><strong>${escaparHtml(rol.etiqueta)}</strong><small>${escaparHtml(usuario?.nombre ?? '')}</small></span>
-        ${rol.id === sesion.rol ? icono('check') : ''}
-      </button>`;
-  }).join('')}
     <button class="menu-rol__opcion" type="button" role="menuitem" data-accion="cerrar-sesion">
       <span class="menu-rol__texto"><strong>Cerrar sesión</strong></span>
     </button>`;
@@ -88,21 +83,6 @@ function alternarMenuRol(abrir = elementos.menuRol.hidden) {
   elementos.menuRol.hidden = !abrir;
   elementos.botonRol.setAttribute('aria-expanded', String(abrir));
   if (abrir) renderizarMenuRol();
-}
-
-function cambiarRol(rol) {
-  alternarMenuRol(false);
-  if (rol === sesion.rol || !ROLES[rol]) return;
-  sesion = storage.crearSesionDemo(rol);
-  storage.guardarSesion(sesion);
-  alternarPanelNotificaciones(false);
-  renderizarShell();
-  if (puedeAcceder(leerRutaActual().id, rol)) {
-    refrescarVista();
-  } else {
-    navegar('inicio');
-  }
-  mostrarToast(`Ahora navegas como ${ROLES[rol].etiqueta.toLowerCase()}.`, 'info');
 }
 
 function buscarCitaParaDetalle() {
@@ -235,8 +215,6 @@ function registrarEventosDelShell() {
     alternarMenuRol();
   });
   elementos.menuRol.addEventListener('click', (evento) => {
-    const opcion = evento.target.closest('[data-rol]');
-    if (opcion) cambiarRol(opcion.dataset.rol);
     if (evento.target.closest('[data-accion="cerrar-sesion"]')) {
       cerrarSesion();
       location.replace('login.html');
@@ -280,4 +258,4 @@ function iniciarAplicacion() {
   iniciarNavegacion({ contenedor: elementos.vista, contexto: obtenerContexto });
 }
 
-iniciarAplicacion();
+if (sesionActiva) iniciarAplicacion();

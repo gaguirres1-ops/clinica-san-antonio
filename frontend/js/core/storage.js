@@ -174,6 +174,11 @@ export function obtenerSesion() {
   return rol && usuarioId ? { rol, usuarios: { [rol]: usuarioId } } : crearSesionDemo('paciente');
 }
 
+export function haySesionGuardada() {
+  const guardada = leerLocal(CLAVE_SESION);
+  return Boolean(guardada?.rol && guardada?.usuarios?.[guardada.rol]);
+}
+
 export function crearSesionDemo(rol) {
   return { rol, usuarios: { [rol]: USUARIOS_DEMO[rol] } };
 }

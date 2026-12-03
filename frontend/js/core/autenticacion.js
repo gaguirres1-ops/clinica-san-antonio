@@ -2,6 +2,7 @@ import * as storage from './storage.js';
 import { hoyISO } from './fechas.js';
 import { ErrorDeApi, eliminarToken, guardarToken, leerToken, solicitar } from './api.js';
 
+const CLAVE_USUARIO = 'clinica-san-antonio:usuario';
 const LONGITUD_DNI = 8;
 const LONGITUD_MINIMA_CONTRASENA = 8;
 const COLECCION_POR_ROL = { paciente: 'pacientes', medico: 'medicos', administrador: 'administradores' };
@@ -57,9 +58,30 @@ function abrirSesionLegada(usuario) {
   return sesion;
 }
 
+export function usuarioAutenticado() {
+  try {
+    return JSON.parse(sessionStorage.getItem(CLAVE_USUARIO));
+  } catch {
+    return null;
+  }
+}
+
+function recordarUsuario(usuario) {
+  try {
+    sessionStorage.setItem(CLAVE_USUARIO, JSON.stringify(usuario));
+  } catch (error) {
+    console.warn('No se pudo guardar el usuario en este navegador.', error);
+  }
+}
+
+export function haySesionActiva() {
+  return Boolean(leerToken()) && storage.haySesionGuardada();
+}
+
 function abrirSesion(respuesta) {
   guardarToken(respuesta.token);
   try {
+    recordarUsuario(respuesta.usuario);
     return abrirSesionLegada(respuesta.usuario);
   } catch (error) {
     cerrarSesion();
@@ -107,6 +129,7 @@ export async function recuperarSesion({ alTardar } = {}) {
   if (!leerToken()) return null;
   try {
     const { usuario } = await solicitar('GET', '/auth/me', { alTardar });
+    recordarUsuario(usuario);
     return abrirSesionLegada(usuario);
   } catch {
     cerrarSesion();
@@ -116,5 +139,10 @@ export async function recuperarSesion({ alTardar } = {}) {
 
 export function cerrarSesion() {
   eliminarToken();
+  try {
+    sessionStorage.removeItem(CLAVE_USUARIO);
+  } catch (error) {
+    console.warn('No se pudo borrar el usuario de este navegador.', error);
+  }
   storage.cerrarSesionGuardada();
 }
