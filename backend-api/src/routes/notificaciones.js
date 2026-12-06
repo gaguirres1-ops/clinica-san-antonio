@@ -1,3 +1,5 @@
+// Rutas de la entidad Notificación: listar las del usuario y marcarlas como leídas.
+
 import { Router } from 'express';
 import { manejar } from '../middleware/auth.js';
 import * as servicio from '../services/notificaciones.js';

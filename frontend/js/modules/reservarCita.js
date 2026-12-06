@@ -1,3 +1,7 @@
+// Módulo «Reservar cita» (paciente), CU-01.
+// Asistente de cuatro pasos: elegir médico, fecha y horario con el motivo, método de pago y comprobante.
+// Puede reservar pagando al instante o dejar la cita pendiente de pago.
+
 import {
   ESTADOS_PAGO,
   HORAS_LIMITE_PAGO,
@@ -71,7 +75,8 @@ const DIAS_DE_LA_SEMANA = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const LIMITE_MOTIVO = 250;
 const INICIO_TURNO_TARDE = aMinutos('13:00');
 
-// Crea el estado limpio del asistente de reserva.
+// No recibe nada.
+// Devuelve el estado inicial del asistente (paso 0, sin médico, fecha, horario ni pago elegidos).
 function crearEstadoInicial() {
   return {
     paso: PASO_MEDICO,
@@ -311,7 +316,9 @@ function renderizarPasoPago(estado) {
   })}`;
 }
 
-// Valida los datos del pago simulado y devuelve los errores.
+// Recibe el método elegido y los datos digitados del pago.
+// Regla: valida solo los campos del método (tarjeta, vencimiento y CVV, o celular de Yape y Plin).
+// Devuelve un objeto { campo: mensaje } vacío si todo es válido.
 export function validarPago({ metodoPago, pago }) {
   const errores = {};
   if (metodoPago === 'tarjeta') {
@@ -332,7 +339,8 @@ export function validarPago({ metodoPago, pago }) {
   return errores;
 }
 
-// Da formato a los campos de pago (tarjeta, fecha, celular).
+// Recibe el nombre del campo y el valor digitado.
+// Devuelve el valor con máscara (grupos de cuatro en la tarjeta, MM/AA, solo dígitos en el celular).
 export function aplicarMascara(campo, valor) {
   const digitos = valor.replace(/\D/g, '');
   const mascaras = {
@@ -467,6 +475,7 @@ export default {
   roles: ['paciente'],
   seccion: 'Citas',
   montar(contenedor, { params }) {
+    // Estado del asistente y bandera para ignorar respuestas si el usuario ya salió de la vista.
     const estado = crearEstadoInicial();
     let montado = true;
 
@@ -481,6 +490,7 @@ export default {
 
     // Pide la agenda del médico elegido (próximos 90 días) y la guarda en el estado.
     async function cargarHorarios(medicoId) {
+      // Consulta de la agenda del médico a la API.
       estado.cargandoHorarios = true;
       try {
         estado.horarios = await listarHorarios(medicoId);
@@ -498,12 +508,15 @@ export default {
       renderizar({ enfocarTitulo: true });
     }
 
-    // Elige un médico, carga su agenda y avanza si tiene horarios libres.
+    // Recibe el id del médico elegido.
+    // Regla: solo se avanza si el médico tiene algún horario libre; si no, se informa y se queda en el paso 1.
     async function elegirMedico(medicoId) {
+      // Se reinicia la selección anterior y se pide la agenda del médico.
       Object.assign(estado, { medicoId, fecha: null, horarioId: null, error: '', horarios: [] });
       contenedor.querySelector('[data-region="lista-medicos"]')?.setAttribute('aria-busy', 'true');
       await cargarHorarios(medicoId);
       if (!montado) return;
+      // Se salta al primer día con horarios libres; si no hay ninguno, el médico no se puede elegir.
       const primera = proximaFechaDisponible(estado.horarios);
       if (!primera) {
         estado.error = estado.error || 'Este médico no tiene horarios disponibles por ahora. Elige otro médico.';
@@ -533,9 +546,12 @@ export default {
       renderizar();
     }
 
-    // Valida el pago simulado y envía la reserva a POST /citas.
+    // Recibe { pagarAhora }: true reserva y paga en el acto; false deja la cita pendiente de pago.
+    // Regla: la tarjeta que termina en 0002 simula un pago rechazado; si otro paciente tomó el horario,
+    // se recarga la agenda y se vuelve al paso de fecha y horario.
     async function confirmarReserva({ pagarAhora }) {
       if (estado.procesando) return;
+      // Validación del pago simulado antes de enviar nada al servidor.
       if (pagarAhora) {
         estado.erroresPago = validarPago(estado);
         const [primerCampo] = Object.keys(estado.erroresPago);
@@ -549,6 +565,7 @@ export default {
           return;
         }
       }
+      // Envío de la reserva a la API.
       estado.procesando = true;
       estado.error = '';
       renderizar();
@@ -566,6 +583,7 @@ export default {
         if (!montado) return;
         estado.procesando = false;
         estado.error = error.message;
+        // Manejo de errores: si el horario se ocupó, se vuelve a cargar la agenda para elegir otro.
         if (error.codigo === 'horario-no-disponible') {
           estado.horarioId = null;
           estado.paso = PASO_FECHA_Y_HORARIO;
@@ -576,6 +594,7 @@ export default {
       }
     }
 
+    // Acciones del asistente, activadas por los atributos data-accion (delegación de eventos).
     const acciones = {
       'filtrar-especialidad': (boton) => {
         estado.especialidadId = boton.dataset.id === 'todas' ? 'todas' : Number(boton.dataset.id);
@@ -603,6 +622,7 @@ export default {
       },
     };
 
+    // Eventos del contenedor: clic en botones, cambio de método de pago y escritura en los campos.
     contenedor.addEventListener('click', (evento) => {
       const boton = evento.target.closest('[data-accion]');
       if (!boton || boton.disabled) return;
@@ -635,6 +655,7 @@ export default {
       }
     });
 
+    // Carga inicial de especialidades y médicos; si llega ?medico=ID se salta directo a su agenda.
     contenedor.innerHTML = renderizarCargando('Cargando médicos…');
     Promise.all([listarEspecialidades(), listarMedicos()])
       .then(async ([especialidades, medicos]) => {

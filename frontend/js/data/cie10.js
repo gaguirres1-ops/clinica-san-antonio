@@ -1,3 +1,6 @@
+// Catálogo de códigos CIE-10 más frecuentes.
+// Alimenta la búsqueda de diagnósticos del módulo de diagnóstico.
+
 export const CATALOGO_CIE10 = [
   { codigo: 'A09', nombre: 'Diarrea y gastroenteritis de presunto origen infeccioso' },
   { codigo: 'A08.4', nombre: 'Infección intestinal viral, sin otra especificación' },

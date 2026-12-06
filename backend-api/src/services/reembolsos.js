@@ -1,3 +1,7 @@
+// Servicio de reembolsos.
+// Lista las solicitudes que se generan al cancelar una cita pagada con más de 24 horas de anticipación
+// y permite al administrador aprobarlas.
+
 import { consultar, transaccion } from '../db.js';
 import { ErrorDeDominio, noEncontrado } from '../errores.js';
 import { codigo } from '../formato.js';

@@ -1,3 +1,5 @@
+// Rutas de la entidad Horario: consultar, agregar y eliminar horarios de atención de un médico.
+
 import { Router } from 'express';
 import { exigirRol, manejar } from '../middleware/auth.js';
 import * as servicio from '../services/horarios.js';

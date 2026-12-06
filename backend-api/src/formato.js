@@ -1,3 +1,7 @@
+// Formato y serialización de datos.
+// Convierte filas de la base (nombres con guion bajo) al JSON que consume el frontend y
+// ofrece utilidades de texto y fecha en español: códigos CIT-0007, fechas largas, teléfonos.
+
 const LOCALE = 'es-PE';
 const formatoFecha = new Intl.DateTimeFormat(LOCALE, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const formatoFechaLarga = new Intl.DateTimeFormat(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });

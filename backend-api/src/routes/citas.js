@@ -1,3 +1,6 @@
+// Rutas de la entidad Cita: consulta, reserva, pago, cancelación, reprogramación,
+// reasignación de médico y diagnóstico. Cada endpoint indica qué roles pueden usarlo.
+
 import { Router } from 'express';
 import { exigirRol, manejar } from '../middleware/auth.js';
 import * as consulta from '../services/citasConsulta.js';

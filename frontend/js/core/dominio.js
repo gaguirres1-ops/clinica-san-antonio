@@ -1,3 +1,7 @@
+// Reglas de negocio puras del frontend.
+// Estados de cita, de horario y de pago, plazos y reglas de reprogramación, cancelación y reembolso.
+// No hace llamadas a la API: solo decide a partir de los datos que recibe.
+
 import { combinarFechaHora, esFuturo, hoyISO } from './fechas.js';
 
 export const ESTADOS_CITA = Object.freeze({

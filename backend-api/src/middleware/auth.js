@@ -1,3 +1,7 @@
+// Autenticación y autorización.
+// Firma y verifica el token JWT, comprueba que la cuenta siga activa y restringe rutas por rol.
+// También incluye el envoltorio que pasa los errores asíncronos al manejador de errores.
+
 import jwt from 'jsonwebtoken';
 import { consultar } from '../db.js';
 import { noAutenticado, sinPermiso } from '../errores.js';

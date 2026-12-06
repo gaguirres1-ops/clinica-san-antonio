@@ -1,3 +1,7 @@
+// Reglas y operaciones de sesión del lado del cliente.
+// Valida DNI, contraseña y datos de registro; inicia sesión, registra pacientes, recupera la sesión guardada
+// y la cierra. Las usa acceso.js (login.html) y main.js (portal).
+
 import { hoyISO } from './fechas.js';
 import { ErrorDeApi, eliminarToken, guardarToken, guardarUsuario, leerToken, leerUsuario, solicitar } from './api.js';
 

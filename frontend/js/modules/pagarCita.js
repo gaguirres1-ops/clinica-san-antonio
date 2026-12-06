@@ -1,3 +1,6 @@
+// Módulo «Pagar cita» (paciente).
+// Pago simulado de una cita pendiente con tarjeta, Yape o Plin dentro del plazo permitido.
+
 import { codigoCita, tienePagoPendiente } from '../core/dominio.js';
 import { formatearFechaLarga, formatearMomento } from '../core/fechas.js';
 import { construirHash, navegar } from '../core/navigation.js';

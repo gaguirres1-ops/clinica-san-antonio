@@ -1,3 +1,6 @@
+// Panel de inicio de cada rol.
+// Paciente: próxima cita y accesos rápidos. Médico: citas por atender. Administrador: resumen de agenda y citas.
+
 import { ESTADOS_CITA, ESTADOS_HORARIO, codigoCita } from './dominio.js';
 import { esFuturo, formatearFecha, hoyISO, sumarDias } from './fechas.js';
 import { construirHash } from './navigation.js';

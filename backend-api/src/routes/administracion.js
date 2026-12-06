@@ -1,3 +1,6 @@
+// Rutas de administración: reembolsos y el historial clínico de un paciente.
+// Solo definen endpoints y delegan la lógica a los servicios.
+
 import { Router } from 'express';
 import { exigirRol, manejar } from '../middleware/auth.js';
 import * as consulta from '../services/citasConsulta.js';

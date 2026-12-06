@@ -1,3 +1,6 @@
+// Ilustraciones SVG de los médicos.
+// Asigna una imagen a cada médico según su id numérico y la devuelve lista para insertar en la página.
+
 const PRIMER_ID_DE_MEDICO = 10;
 
 const ESTILOS_POR_MEDICO = [

@@ -1,3 +1,6 @@
+// Rutas públicas del catálogo: especialidades, médicos y la agenda de cada médico.
+// Solo definen endpoints y delegan la lógica a los servicios.
+
 import { Router } from 'express';
 import { manejar } from '../middleware/auth.js';
 import * as catalogo from '../services/catalogo.js';

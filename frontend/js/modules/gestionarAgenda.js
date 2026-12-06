@@ -1,3 +1,6 @@
+// Módulo «Gestionar agenda médica» (administrador).
+// Muestra la agenda de un médico y permite agregar o eliminar horarios de atención.
+
 import { ESTADOS_HORARIO } from '../core/dominio.js';
 import {
   desdeISO,

@@ -1,3 +1,7 @@
+// Servicio de notificaciones.
+// Crea avisos para pacientes, médicos o administradores dentro de la transacción que los origina,
+// los lista por usuario y los marca como leídos.
+
 import { consultar, transaccion } from '../db.js';
 import { ErrorDeDominio, noEncontrado } from '../errores.js';
 import { recortar } from '../formato.js';

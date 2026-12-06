@@ -1,3 +1,7 @@
+// Validación de la entrada.
+// Cada función revisa un dato recibido (texto, entero, fecha, hora, DNI, teléfono, correo, contraseña,
+// opciones y paginación), lo normaliza y lanza un error 400 con el campo afectado si no es válido.
+
 import { errorDeValidacion } from './errores.js';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;

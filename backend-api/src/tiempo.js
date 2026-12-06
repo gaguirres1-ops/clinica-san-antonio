@@ -1,3 +1,7 @@
+// Utilidades de fecha y hora.
+// Toda la lógica de negocio usa la hora de Lima (America/Lima); aquí están las expresiones SQL
+// y las funciones para calcular hoy, sumar días, medir rangos y formatear momentos.
+
 const ZONA = 'America/Lima';
 const formatoIsoLima = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA, year: 'numeric', month: '2-digit', day: '2-digit' });
 const formatoMomento = new Intl.DateTimeFormat('es-PE', { timeZone: ZONA, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

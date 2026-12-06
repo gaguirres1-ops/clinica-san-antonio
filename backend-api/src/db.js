@@ -1,3 +1,7 @@
+// Acceso a PostgreSQL (Supabase).
+// Mantiene un pool de conexiones y ofrece dos operaciones: consultar (una consulta suelta) y
+// transaccion (varias consultas que se confirman juntas o se revierten completas).
+
 import pg from 'pg';
 
 pg.types.setTypeParser(1082, (valor) => valor);

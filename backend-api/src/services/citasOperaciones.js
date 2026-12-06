@@ -1,3 +1,8 @@
+// Servicio de operaciones sobre citas (escritura).
+// Reservar, pagar, cancelar, reprogramar, reasignar médico y registrar diagnóstico. Cada operación corre en
+// una transacción que bloquea las filas involucradas, valida las reglas de negocio, deja un evento en la
+// línea de tiempo y notifica a los actores; si algo falla, no se guarda ningún cambio.
+
 import { randomBytes } from 'node:crypto';
 import { transaccion } from '../db.js';
 import { ErrorDeDominio, conflicto, errorDeValidacion, noEncontrado, sinPermiso } from '../errores.js';
@@ -20,7 +25,9 @@ const INTENTOS_CODIGO_TRANSACCION = 5;
 
 const SQL_INICIO_UTC = "((h.fecha + h.hora_inicio) at time zone 'America/Lima')";
 
-// Convierte tarjeta, yape o plin en su etiqueta.
+// Recibe el método de pago enviado por el cliente (clave corta o etiqueta completa).
+// Regla: solo se aceptan tarjeta, Yape y Plin; si es obligatorio y falta, se rechaza.
+// Devuelve la etiqueta oficial del método, o null cuando es opcional y no vino.
 function resolverMetodoDePago(valor, { opcional = false } = {}) {
   if (valor === undefined || valor === null || valor === '') {
     if (opcional) return null;
@@ -31,7 +38,9 @@ function resolverMetodoDePago(valor, { opcional = false } = {}) {
   throw errorDeValidacion('El método de pago no es válido.', 'metodoPago');
 }
 
-// Genera un código de transacción único.
+// Recibe el cliente de la transacción en curso.
+// Regla: el código TX-XXXXXXXX no puede repetirse; se reintenta hasta 5 veces si choca.
+// Devuelve el código libre o lanza error de dominio si no logra generarlo.
 async function generarCodigoDeTransaccion(cliente) {
   for (let intento = 0; intento < INTENTOS_CODIGO_TRANSACCION; intento += 1) {
     const candidato = `TX-${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -41,7 +50,9 @@ async function generarCodigoDeTransaccion(cliente) {
   throw new ErrorDeDominio('No se pudo generar el código de transacción. Inténtalo nuevamente.', 'transaccion-no-generada');
 }
 
-// Agrega un evento a la línea de tiempo de la cita.
+// Recibe la cita, la descripción del hecho y quién lo realizó.
+// Regla: cada cambio importante queda en la línea de tiempo (cita_evento) con texto acotado.
+// No devuelve nada; solo inserta la fila.
 async function registrarEvento(cliente, citaId, descripcion, actor) {
   await cliente.query(
     'insert into cita_evento (id_cita, descripcion, actor) values ($1, $2, $3)',
@@ -49,7 +60,9 @@ async function registrarEvento(cliente, citaId, descripcion, actor) {
   );
 }
 
-// Obtiene el nombre completo de un usuario.
+// Recibe el id de un usuario cualquiera (paciente, médico o administrador).
+// Regla: a los médicos se les antepone su título (Dr., Dra.).
+// Devuelve el nombre para mostrar, o 'Usuario' si no existe.
 async function nombreDeUsuario(cliente, usuarioId) {
   const { rows: [fila] } = await cliente.query(
     `select case when m.id_medico is not null then m.titulo || ' ' else '' end || u.nombres || ' ' || u.apellidos as nombre
@@ -59,7 +72,10 @@ async function nombreDeUsuario(cliente, usuarioId) {
   return fila?.nombre ?? 'Usuario';
 }
 
-// Lee y bloquea la cita (FOR UPDATE) dentro de la transacción.
+// Recibe el id de la cita dentro de una transacción.
+// Regla: bloquea la fila con FOR UPDATE para que dos operaciones no modifiquen la misma cita a la vez,
+// y calcula en SQL las banderas de negocio (activa, futura, más de 24 h, plazo vencido, con pago o diagnóstico).
+// Devuelve la fila de la cita o lanza 404 si no existe.
 async function bloquearCita(cliente, citaId) {
   const { rows: [cita] } = await cliente.query(
     `select c.id_cita, c.id_paciente, c.id_medico, c.id_horario, c.estado, c.reprogramada,
@@ -80,7 +96,9 @@ async function bloquearCita(cliente, citaId) {
   return cita;
 }
 
-// Bloquea los horarios involucrados para evitar dobles reservas.
+// Recibe una lista de ids de horario.
+// Regla: se bloquean siempre ordenados por id para evitar interbloqueos entre transacciones simultáneas.
+// Devuelve un Map id_horario -> fila (estado, fecha, hora, médico dueño de la agenda).
 async function bloquearHorarios(cliente, ids) {
   const { rows } = await cliente.query(
     `select h.id_horario, h.fecha, h.hora_inicio, to_char(h.hora_inicio, 'HH24:MI') as hora, h.estado,
@@ -94,7 +112,8 @@ async function bloquearHorarios(cliente, ids) {
   return new Map(rows.map((fila) => [fila.id_horario, fila]));
 }
 
-// Obtiene nombre, consultorio y estado de un médico.
+// Recibe el id de un médico.
+// Devuelve su nombre con título, consultorio, tarifa, estado y primera especialidad (undefined si no existe).
 async function datosDeMedico(cliente, medicoId) {
   const { rows: [fila] } = await cliente.query(
     `select m.id_medico, m.titulo || ' ' || u.nombres || ' ' || u.apellidos as nombre, m.consultorio, m.tarifa, u.estado,
@@ -106,7 +125,8 @@ async function datosDeMedico(cliente, medicoId) {
   return fila;
 }
 
-// Obtiene el nombre completo de un paciente.
+// Recibe el id de un paciente.
+// Devuelve su nombre completo, o 'Paciente' si no se encuentra.
 async function nombreDePaciente(cliente, pacienteId) {
   const { rows: [fila] } = await cliente.query(
     'select u.nombres || \' \' || u.apellidos as nombre from usuario u where u.id_usuario = $1',
@@ -115,28 +135,39 @@ async function nombreDePaciente(cliente, pacienteId) {
   return fila?.nombre ?? 'Paciente';
 }
 
-// Devuelve la cita detallada dentro de la transacción.
+// Recibe la cita y devuelve su detalle completo leyendo con la misma conexión de la transacción,
+// así la respuesta refleja los cambios aún no confirmados.
 async function citaDetalladaEnTransaccion(cliente, citaId) {
   return obtenerCitaDetallada(cliente, citaId);
 }
 
-// Exige que el usuario sea el paciente de la cita.
+// Recibe la cita bloqueada y el usuario autenticado.
+// Regla: un paciente solo puede operar sobre sus propias citas; administrador y médico pasan.
+// Lanza 403 si la cita es de otro paciente.
 function exigirPaciente(cita, usuario) {
   if (usuario.rol === 'paciente' && cita.id_paciente !== usuario.id) {
     throw sinPermiso('La cita no pertenece al perfil activo.');
   }
 }
 
-// Reserva una cita (con o sin pago) y notifica.
+// Recibe el paciente autenticado y el cuerpo { horarioId, motivo, metodoPago? }.
+// Reglas: el horario debe estar disponible y en el futuro, el médico activo y el paciente no puede
+// tener otra cita activa a la misma fecha y hora. Con método de pago nace Confirmada; sin él queda
+// Pendiente de pago con un plazo límite. Todo ocurre en una sola transacción.
+// Devuelve la cita con su detalle completo.
 export async function reservarCita(usuario, cuerpo) {
   v.exigirObjeto(cuerpo);
+  // Validación de los datos de entrada antes de abrir la transacción.
   const horarioId = v.entero(cuerpo.horarioId, { campo: 'horarioId', etiqueta: 'El horario' });
   const motivo = v.texto(cuerpo.motivo, { campo: 'motivo', etiqueta: 'El motivo de consulta', maximo: 255 });
   const metodo = resolverMetodoDePago(cuerpo.metodoPago, { opcional: true });
   const pagarAhora = Boolean(metodo);
 
+  // Transacción: reserva, pago y notificaciones se confirman juntos o no se guarda nada.
   const citaId = await transaccion(async (cliente) => {
+    // Se bloquea al paciente para serializar sus reservas simultáneas y evitar cruces.
     await cliente.query('select 1 from paciente where id_paciente = $1 for update', [usuario.id]);
+    // Bloqueo del horario y verificación de que sigue libre y es futuro.
     const horarios = await bloquearHorarios(cliente, [horarioId]);
     const horario = horarios.get(horarioId);
     if (!horario) throw noEncontrado('El horario seleccionado no existe.', 'horario-inexistente');
@@ -144,11 +175,13 @@ export async function reservarCita(usuario, cuerpo) {
       throw conflicto('El horario que elegiste acaba de ser reservado por otro paciente. Elige otro horario.', 'horario-no-disponible');
     }
 
+    // El médico dueño del horario debe seguir activo.
     const medico = await datosDeMedico(cliente, horario.id_medico);
     if (!medico || medico.estado !== 'activo') {
       throw new ErrorDeDominio('El médico seleccionado ya no atiende citas.', 'medico-inactivo');
     }
 
+    // Verificación de cruce: el paciente no puede tener dos citas activas a la misma hora.
     const { rows: [cruce] } = await cliente.query(
       `select c.id_cita from cita c join horario h2 on h2.id_horario = c.id_horario
         where c.id_paciente = $1 and c.estado = any($2::text[]) and h2.fecha = $3::date and h2.hora_inicio = $4::time
@@ -162,6 +195,7 @@ export async function reservarCita(usuario, cuerpo) {
       );
     }
 
+    // Inserción de la cita; el plazo de pago se calcula entre 30 minutos y 24 horas según la cercanía de la consulta.
     const { rows: [cita] } = await cliente.query(
       `insert into cita (id_paciente, id_medico, id_horario, motivo, estado, fecha_limite_pago)
        values ($1, $2, $3, $4, $5,
@@ -175,6 +209,7 @@ export async function reservarCita(usuario, cuerpo) {
     );
     await cliente.query("update horario set estado = 'ocupado' where id_horario = $1", [horarioId]);
 
+    // Línea de tiempo y, si corresponde, registro del pago inmediato.
     const paciente = await nombreDePaciente(cliente, usuario.id);
     await registrarEvento(cliente, cita.id_cita, 'Cita registrada desde el portal del paciente.', paciente);
 
@@ -188,6 +223,7 @@ export async function reservarCita(usuario, cuerpo) {
       await registrarEvento(cliente, cita.id_cita, `Pago confirmado con ${metodo}. Estado: Confirmada.`, 'Caja virtual');
     }
 
+    // Notificaciones a paciente, médico y administrador.
     const cuando = `${formatearFechaLarga(horario.fecha)} a las ${horario.hora}`;
     await notificar(cliente, {
       destinatarioRol: 'paciente',
@@ -214,15 +250,20 @@ export async function reservarCita(usuario, cuerpo) {
     return cita.id_cita;
   });
 
+  // Con la transacción ya confirmada se lee el detalle final con el pool.
   return obtenerCitaDetallada(EJECUTOR_POOL, citaId);
 }
 
-// Registra el pago de una cita pendiente y la confirma.
+// Recibe el paciente autenticado, el id de la cita y el cuerpo { metodoPago }.
+// Reglas: solo se paga una cita Pendiente de pago o Reprogramada sin pago previo y dentro del plazo.
+// Registra el pago, confirma la cita y notifica al paciente y al administrador.
+// Devuelve la cita actualizada.
 export async function pagarCita(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const metodo = resolverMetodoDePago(cuerpo.metodoPago);
 
   return transaccion(async (cliente) => {
+    // Se bloquea la cita y se comprueba que pertenece al paciente y admite pago.
     const cita = await bloquearCita(cliente, citaId);
     exigirPaciente(cita, usuario);
     const admitePago = cita.estado === 'Pendiente de pago' || cita.estado === 'Reprogramada';
@@ -233,6 +274,7 @@ export async function pagarCita(usuario, citaId, cuerpo) {
       throw new ErrorDeDominio('El plazo de pago de esta cita venció. Reserva un nuevo horario.', 'plazo-de-pago-vencido');
     }
 
+    // Registro del pago con su código de transacción y confirmación de la cita.
     const medico = await datosDeMedico(cliente, cita.id_medico);
     const transaccionPago = await generarCodigoDeTransaccion(cliente);
     await cliente.query(
@@ -243,6 +285,7 @@ export async function pagarCita(usuario, citaId, cuerpo) {
     const estadoFinal = cita.estado === 'Pendiente de pago' ? 'Confirmada' : cita.estado;
     await cliente.query('update cita set estado = $2, fecha_limite_pago = null where id_cita = $1', [citaId, estadoFinal]);
 
+    // Evento en la línea de tiempo y notificaciones.
     const paciente = await nombreDePaciente(cliente, cita.id_paciente);
     await registrarEvento(cliente, citaId, `Pago confirmado con ${metodo}. Estado: ${estadoFinal}.`, 'Caja virtual');
     await notificar(cliente, {
@@ -262,18 +305,23 @@ export async function pagarCita(usuario, citaId, cuerpo) {
   });
 }
 
-// Cancela la cita, libera el horario y genera reembolso si corresponde.
+// Recibe el usuario, el id de la cita y un motivo opcional.
+// Reglas: solo se cancelan citas activas y futuras; el horario vuelve a quedar disponible y se genera una
+// solicitud de reembolso únicamente si la cita estaba pagada y faltan más de 24 horas.
+// Devuelve { cita, reembolso } donde reembolso indica si se creó la solicitud.
 export async function cancelarCita(usuario, citaId, cuerpo = {}) {
   v.exigirObjeto(cuerpo);
   const motivo = v.texto(cuerpo.motivo, { campo: 'motivo', etiqueta: 'El motivo', maximo: 120, opcional: true });
 
   return transaccion(async (cliente) => {
+    // Se bloquea la cita y se valida que aún pueda cancelarse.
     const cita = await bloquearCita(cliente, citaId);
     exigirPaciente(cita, usuario);
     if (!cita.activa || !cita.futura) {
       throw new ErrorDeDominio('La cita ya no puede cancelarse.', 'cancelacion-no-permitida');
     }
 
+    // Consulta del pago asociado para decidir si hay reembolso (pagado y con más de 24 h de anticipación).
     const { rows: [pago] } = await cliente.query(
       'select id_pago, monto, estado from pago where id_cita = $1 for update',
       [citaId],
@@ -284,6 +332,7 @@ export async function cancelarCita(usuario, citaId, cuerpo = {}) {
       "update cita set estado = 'Cancelada', fecha_cancelacion = now(), fecha_limite_pago = null where id_cita = $1",
       [citaId],
     );
+    // Liberación del horario para que otro paciente pueda reservarlo.
     await cliente.query("update horario set estado = 'disponible' where id_horario = $1", [cita.id_horario]);
     if (corresponde) {
       await cliente.query(
@@ -292,6 +341,7 @@ export async function cancelarCita(usuario, citaId, cuerpo = {}) {
       );
     }
 
+    // Registro en la línea de tiempo y notificaciones a los tres actores.
     const actor = await nombreDeUsuario(cliente, usuario.id);
     const base = corresponde
       ? 'Cita cancelada. Horario liberado y solicitud de reembolso generada en estado Pendiente.'
@@ -329,7 +379,8 @@ export async function cancelarCita(usuario, citaId, cuerpo = {}) {
   });
 }
 
-// Indica si dos médicos comparten especialidad.
+// Recibe los ids de dos médicos.
+// Devuelve true si tienen al menos una especialidad en común.
 async function comparteEspecialidad(cliente, medicoA, medicoB) {
   const { rows } = await cliente.query(
     `select 1 from medico_especialidad a join medico_especialidad b on b.id_especialidad = a.id_especialidad
@@ -339,18 +390,24 @@ async function comparteEspecialidad(cliente, medicoA, medicoB) {
   return rows.length > 0;
 }
 
-// Mueve la cita a otro horario (una sola vez).
+// Recibe el paciente, el id de la cita y el cuerpo { horarioId } con el nuevo horario.
+// Reglas: la cita debe estar activa, futura y sin reprogramaciones previas; el nuevo horario debe ser de la
+// misma especialidad, de una fecha posterior, estar disponible y no cruzarse con otra cita del paciente.
+// Libera el horario anterior, ocupa el nuevo y deja la cita en estado Reprogramada.
+// Devuelve la cita actualizada.
 export async function reprogramarCita(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const horarioId = v.entero(cuerpo.horarioId, { campo: 'horarioId', etiqueta: 'El horario' });
 
   return transaccion(async (cliente) => {
+    // Se bloquea la cita y se valida que pueda reprogramarse (una sola vez).
     const cita = await bloquearCita(cliente, citaId);
     exigirPaciente(cita, usuario);
     if (!cita.activa || !cita.futura || cita.reprogramada) {
       throw new ErrorDeDominio('La cita ya no puede reprogramarse.', 'reprogramacion-no-permitida');
     }
 
+    // Bloqueo del horario actual y del nuevo; el nuevo debe ser de la misma especialidad y de fecha posterior.
     const horarios = await bloquearHorarios(cliente, [cita.id_horario, horarioId]);
     const nuevo = horarios.get(horarioId);
     if (!nuevo) throw new ErrorDeDominio('El horario elegido no es válido para esta cita.', 'horario-invalido');
@@ -362,9 +419,11 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
       throw conflicto('Este horario acaba de ser ocupado. Selecciona otra opción para continuar.', 'horario-no-disponible');
     }
 
+    // El médico del nuevo horario debe estar activo.
     const destino = await datosDeMedico(cliente, nuevo.id_medico);
     if (destino.estado !== 'activo') throw new ErrorDeDominio('El médico seleccionado ya no atiende citas.', 'medico-inactivo');
 
+    // Verificación de cruce con otras citas del paciente (se excluye la propia).
     const { rows: [cruce] } = await cliente.query(
       `select c.id_cita from cita c join horario h2 on h2.id_horario = c.id_horario
         where c.id_paciente = $1 and c.estado = any($2::text[]) and c.id_cita <> $3
@@ -378,6 +437,7 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
       );
     }
 
+    // Intercambio de horarios y actualización de la cita; si no hay pago se fija un nuevo plazo.
     const medicoAnterior = await datosDeMedico(cliente, cita.id_medico);
     await cliente.query("update horario set estado = 'disponible' where id_horario = $1", [cita.id_horario]);
     await cliente.query("update horario set estado = 'ocupado' where id_horario = $1", [horarioId]);
@@ -391,6 +451,7 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
       [citaId, nuevo.id_medico, horarioId, nuevo.fecha, nuevo.hora],
     );
 
+    // Línea de tiempo y notificaciones (también al médico anterior si cambió).
     const paciente = await nombreDePaciente(cliente, cita.id_paciente);
     const fechaAnterior = `${formatearFecha(cita.fecha)} a las ${cita.hora}`;
     const fechaNueva = `${formatearFecha(nuevo.fecha)} a las ${nuevo.hora}`;
@@ -427,15 +488,20 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
   });
 }
 
-// Cambia el médico de la cita conservando fecha y hora.
+// Recibe el administrador, el id de la cita y el cuerpo { medicoId } del médico de destino.
+// Reglas: el nuevo médico debe estar activo, ser distinto, compartir especialidad y tener libre el mismo
+// día y hora. La fecha y hora de la cita no cambian.
+// Devuelve { cita, medicoSaliente, medicoDestino }.
 export async function reasignarMedico(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
   const medicoDestinoId = v.entero(cuerpo.medicoId, { campo: 'medicoId', etiqueta: 'El médico' });
 
   return transaccion(async (cliente) => {
+    // Se bloquea la cita y se comprueba que siga activa y futura.
     const cita = await bloquearCita(cliente, citaId);
     if (!cita.activa || !cita.futura) throw new ErrorDeDominio('La cita ya no admite reasignación.', 'cita-no-reasignable');
 
+    // El médico de destino debe estar activo, ser otro y compartir especialidad.
     const destino = await datosDeMedico(cliente, medicoDestinoId);
     const compatible = destino
       && destino.estado === 'activo'
@@ -443,6 +509,7 @@ export async function reasignarMedico(usuario, citaId, cuerpo) {
       && await comparteEspecialidad(cliente, cita.id_medico, destino.id_medico);
     if (!compatible) throw new ErrorDeDominio('El médico elegido no es compatible con esta cita.', 'medico-incompatible');
 
+    // Búsqueda del horario del médico de destino en la misma fecha y hora.
     const { rows: [equivalente] } = await cliente.query(
       `select h.id_horario from horario h join agenda_medica a on a.id_agenda = h.id_agenda
         where a.id_medico = $1 and h.fecha = $2::date and h.hora_inicio = $3::time`,
@@ -450,12 +517,14 @@ export async function reasignarMedico(usuario, citaId, cuerpo) {
     );
     if (!equivalente) throw new ErrorDeDominio('El médico elegido no tiene ese horario.', 'horario-inexistente');
 
+    // Bloqueo de ambos horarios y verificación de que el destino está libre.
     const horarios = await bloquearHorarios(cliente, [cita.id_horario, equivalente.id_horario]);
     const horarioDestino = horarios.get(equivalente.id_horario);
     if (horarioDestino.estado !== 'disponible' || !horarioDestino.futuro) {
       throw conflicto('El horario seleccionado ya no está disponible.', 'horario-no-disponible');
     }
 
+    // Intercambio de horarios y cambio de médico en la cita.
     const saliente = await datosDeMedico(cliente, cita.id_medico);
     await cliente.query("update horario set estado = 'disponible' where id_horario = $1", [cita.id_horario]);
     await cliente.query("update horario set estado = 'ocupado' where id_horario = $1", [equivalente.id_horario]);
@@ -464,6 +533,7 @@ export async function reasignarMedico(usuario, citaId, cuerpo) {
       [citaId, medicoDestinoId, equivalente.id_horario],
     );
 
+    // Línea de tiempo y notificaciones a paciente y ambos médicos.
     const actor = await nombreDeUsuario(cliente, usuario.id);
     await registrarEvento(cliente, citaId, `Médico reasignado de ${saliente.nombre} a ${destino.nombre}.`, actor);
 
@@ -499,7 +569,9 @@ export async function reasignarMedico(usuario, citaId, cuerpo) {
   });
 }
 
-// Valida y limpia la lista de tratamientos.
+// Recibe la lista de { tratamiento, indicaciones } enviada por el médico.
+// Regla: se descartan filas vacías, debe quedar al menos una y cada indicación necesita su tratamiento.
+// Devuelve la lista limpia o lanza error de validación.
 function normalizarTratamientos(valor) {
   if (!Array.isArray(valor) || valor.length > MAXIMO_TRATAMIENTOS) {
     throw errorDeValidacion('Indica al menos un tratamiento (medicamento o recomendación).', 'tratamientos');
@@ -515,9 +587,13 @@ function normalizarTratamientos(valor) {
   return filas;
 }
 
-// Guarda el diagnóstico y marca la cita como Atendida.
+// Recibe el médico autenticado, el id de la cita y el cuerpo con diagnóstico, CIE-10, tratamientos y observaciones.
+// Reglas: solo el médico de la cita puede registrarlo, la cita debe estar Confirmada o Reprogramada,
+// sin diagnóstico previo y con la fecha ya llegada. Guarda en el historial clínico del paciente.
+// Devuelve la cita en estado Atendida.
 export async function registrarDiagnostico(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
+  // Validación de los textos y armado de tratamientos e indicaciones (máximo 500 caracteres cada uno).
   const diagnostico = v.texto(cuerpo.diagnostico, { campo: 'diagnostico', etiqueta: 'El diagnóstico', minimo: 3, maximo: 500 });
   const codigoCie10 = v.texto(cuerpo.codigoCie10, { campo: 'codigoCie10', etiqueta: 'El código CIE-10', maximo: 10, opcional: true }) ?? '';
   const observaciones = v.texto(cuerpo.observaciones, { campo: 'observaciones', etiqueta: 'Las observaciones', maximo: 500, opcional: true }) ?? OBSERVACIONES_POR_DEFECTO;
@@ -530,13 +606,16 @@ export async function registrarDiagnostico(usuario, citaId, cuerpo) {
   if (tratamiento.length > 500) throw errorDeValidacion('Los tratamientos superan los 500 caracteres.', 'tratamientos');
   if (indicaciones.length > 500) throw errorDeValidacion('Las indicaciones superan los 500 caracteres.', 'tratamientos');
 
+  // Transacción: diagnóstico, cambio de estado y notificación se guardan juntos.
   return transaccion(async (cliente) => {
+    // Solo el médico de la cita puede diagnosticar, y únicamente si ya llegó la fecha.
     const cita = await bloquearCita(cliente, citaId);
     if (cita.id_medico !== usuario.id) throw sinPermiso('Solo el médico de la cita puede registrar el diagnóstico.');
     const atendible = ['Confirmada', 'Reprogramada'].includes(cita.estado) && !cita.tiene_diagnostico && cita.llego_la_fecha;
     if (!atendible) throw new ErrorDeDominio('La cita ya no está disponible para registrar un diagnóstico.', 'cita-no-atendible');
 
     await cliente.query(
+      // Se asegura que el paciente tenga historial clínico (se crea en su primera atención).
       'insert into historial_clinico (id_paciente) values ($1) on conflict (id_paciente) do nothing',
       [cita.id_paciente],
     );
@@ -544,6 +623,7 @@ export async function registrarDiagnostico(usuario, citaId, cuerpo) {
       'select id_historial from historial_clinico where id_paciente = $1',
       [cita.id_paciente],
     );
+    // x
     await cliente.query(
       `insert into diagnostico (id_cita, id_historial, descripcion, codigo_cie10, tratamiento, indicaciones, informacion_clinica)
        values ($1, $2, $3, $4, $5, $6, $7)`,

@@ -1,3 +1,6 @@
+// Servicio de catálogo.
+// Entrega las especialidades y los médicos con sus especialidades, tarifa y consultorio.
+
 import { consultar } from '../db.js';
 import { noEncontrado } from '../errores.js';
 import { especialidadesDe, serializarEspecialidad, serializarMedico } from '../formato.js';

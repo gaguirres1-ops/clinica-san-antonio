@@ -1,3 +1,7 @@
+// Capa de acceso a datos del frontend.
+// Cada función corresponde a un endpoint de la API (catálogo, horarios, citas, pagos, diagnóstico, notificaciones).
+// Guarda en memoria el catálogo y completa el pago pendiente que el servidor no almacena hasta que se paga.
+
 import { solicitar } from './api.js';
 import { ESTADOS_CITA, ESTADOS_PAGO } from './dominio.js';
 import { aISO, sumarDias } from './fechas.js';

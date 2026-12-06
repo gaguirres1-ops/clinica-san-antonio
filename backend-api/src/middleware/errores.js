@@ -1,3 +1,7 @@
+// Manejo de errores y registro de solicitudes.
+// Traduce cualquier error (de negocio, de base de datos o inesperado) a una respuesta { codigo, mensaje }
+// sin exponer detalles internos, y registra cada petición sin datos personales.
+
 import { ErrorHttp } from '../errores.js';
 
 const MENSAJES_POR_RESTRICCION = {

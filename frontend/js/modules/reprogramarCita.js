@@ -1,3 +1,7 @@
+// Módulo «Reprogramar cita» (paciente), CU-02.
+// Permite mover una cita activa a otra fecha y horario de la misma especialidad, una sola vez.
+// Se abre desde «Detalle de cita» y valida las reglas antes de mostrar los horarios.
+
 import { esHorarioReservable, tienePagoPendiente, validarReprogramacion } from '../core/dominio.js';
 import { formatearDiaCorto, formatearFecha, formatearFechaLarga, formatearMomento } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
@@ -18,7 +22,9 @@ import {
 const ID_MODULO = 'reprogramar-cita';
 const LIMITE_FECHAS = 8;
 
-// Deja solo los horarios libres posteriores a la fecha actual de la cita.
+// Recibe la lista de horarios del médico y la cita que se reprograma.
+// Regla: solo sirven horarios reservables de una fecha posterior a la de la cita actual.
+// Devuelve los horarios válidos.
 function filtrarHorariosNuevos(horarios, cita) {
   return horarios.filter((horario) => horario.fecha > cita.fecha && esHorarioReservable(horario));
 }
@@ -155,6 +161,7 @@ export default {
 
     // Pide al servidor los horarios del médico elegido.
     async function cargarHorarios() {
+      // Consulta de los horarios libres del médico elegido.
       estado.cargandoHorarios = true;
       renderizar();
       try {
@@ -170,11 +177,13 @@ export default {
     // Envía la reprogramación a POST /citas/:id/reprogramar.
     async function confirmarReprogramacion() {
       try {
+        // Envío de la reprogramación a la API y regreso al detalle de la cita.
         const citaActualizada = await reprogramarCita(estado.cita.id, estado.horarioId);
         navegar('detalle-cita', { id: estado.cita.id });
         mostrarConfirmacion(citaActualizada);
       } catch (error) {
         if (!montado) return;
+        // Manejo de errores: si el horario se ocupó, se recarga la lista para elegir otro.
         estado.error = error.message;
         estado.horarioId = null;
         mostrarToast(error.message, 'error');
@@ -183,6 +192,7 @@ export default {
       }
     }
 
+    // Acciones de la pantalla, activadas por los atributos data-accion (delegación de eventos).
     const acciones = {
       'elegir-medico': (elemento) => {
         Object.assign(estado, { medicoId: Number(elemento.dataset.medico), fecha: null, horarioId: null, error: '' });
@@ -208,12 +218,14 @@ export default {
       acciones[elemento.dataset.accion]?.(elemento);
     });
 
-    // Carga la cita y los médicos de su especialidad; valida las reglas antes de mostrar nada.
+    // Recibe el id de la cita desde la URL (?cita=ID).
+// Regla: antes de mostrar nada se verifican las condiciones de reprogramación (cita activa, futura y no reprogramada antes).
     async function iniciar() {
       contenedor.innerHTML = renderizarCargando('Cargando la cita…');
       let cita;
       let medicos;
       try {
+        // Carga de la cita y de los médicos de su misma especialidad.
         cita = await obtenerCita(params.cita);
         medicos = (await listarMedicos()).filter((medico) => medico.especialidadId === cita.especialidadId);
       } catch (error) {
@@ -227,6 +239,7 @@ export default {
         return;
       }
       if (!montado) return;
+      // Validación de las reglas de negocio; si alguna falla, se vuelve al detalle.
       const incumplida = validarReprogramacion(cita).find((regla) => !regla.cumple);
       if (incumplida) {
         mostrarToast(`No se puede reprogramar: ${incumplida.texto.toLowerCase()}.`, 'error');

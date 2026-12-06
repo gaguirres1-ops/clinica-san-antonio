@@ -1,3 +1,7 @@
+// Arranque del portal (index.html).
+// Exige sesión (si no hay, redirige a login.html), registra las rutas de los módulos según el rol,
+// dibuja la barra superior con el usuario, el menú de cierre de sesión y las notificaciones, y atiende la navegación.
+
 import { cerrarSesion, haySesionActiva, usuarioAutenticado } from './core/autenticacion.js';
 import {
   alCambiarRuta,

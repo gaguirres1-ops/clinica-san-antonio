@@ -1,3 +1,7 @@
+// Módulo «Diagnóstico» (médico).
+// Formulario para registrar el diagnóstico, el código CIE-10 y los tratamientos de una cita,
+// con el historial previo del paciente a la vista. Se abre desde «Detalle de cita».
+
 import { ESTADOS_CITA, normalizarTexto, puedeRegistrarDiagnostico } from '../core/dominio.js';
 import { desdeISO, formatearFecha, formatearFechaLarga } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';

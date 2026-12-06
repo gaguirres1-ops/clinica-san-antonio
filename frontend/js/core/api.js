@@ -1,3 +1,7 @@
+// Cliente HTTP de la API.
+// Envía las solicitudes con el token JWT, traduce las respuestas de error a ErrorDeApi y guarda el token
+// y el usuario en sessionStorage. Si el servidor responde 401, cierra la sesión y vuelve al login.
+
 import { API_URL } from '../config.js';
 
 const CLAVE_TOKEN = 'clinica-san-antonio:token';

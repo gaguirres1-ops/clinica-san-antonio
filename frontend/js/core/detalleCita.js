@@ -1,3 +1,7 @@
+// Vista compartida «Detalle de cita» (#/detalle-cita?id=...).
+// Muestra la información de una cita según el rol (paciente, médico o administrador) y ofrece las acciones
+// permitidas: pagar, reprogramar, cancelar, diagnosticar o reasignar médico.
+
 import {
   ESTADOS_CITA,
   ESTADOS_PAGO,

@@ -1,3 +1,7 @@
+// Enrutador por hash (#/ruta?param=valor).
+// Registra los módulos, controla el acceso según el rol, monta y desmonta la vista activa y ofrece
+// construirHash para generar enlaces.
+
 const rutas = new Map();
 const oyentesDeCambio = new Set();
 

@@ -1,3 +1,7 @@
+// Aplicación Express de la API.
+// Ensambla la seguridad (helmet, CORS, límite de solicitudes), el registro de peticiones,
+// las rutas de cada módulo y el manejo final de errores. No abre el puerto: eso lo hace server.js.
+
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';

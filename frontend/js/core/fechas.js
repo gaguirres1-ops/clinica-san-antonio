@@ -1,3 +1,6 @@
+// Utilidades de fecha y formato es-PE.
+// Convierte entre fecha ISO y Date, suma días, compara momentos y da formato legible a fechas y horas.
+
 const LOCALE = 'es-PE';
 
 const formatoFecha = new Intl.DateTimeFormat(LOCALE, { day: '2-digit', month: 'short', year: 'numeric' });

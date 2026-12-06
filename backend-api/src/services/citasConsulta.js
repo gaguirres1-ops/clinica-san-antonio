@@ -1,3 +1,7 @@
+// Servicio de consulta de citas (solo lectura).
+// Arma las consultas SQL con sus filtros, aplica la visibilidad por rol y convierte las filas en el JSON
+// de una cita completa: paciente, médico, pago, diagnóstico y línea de tiempo de eventos.
+
 import { consultar } from '../db.js';
 import { errorDeValidacion, noEncontrado, sinPermiso } from '../errores.js';
 import {
@@ -41,7 +45,8 @@ const SQL_COLUMNAS = `
          d.id_diagnostico, d.descripcion as diag_descripcion, d.codigo_cie10, d.tratamiento, d.indicaciones,
          d.informacion_clinica, d.fecha_registro as diag_fecha`;
 
-// Convierte el diagnóstico al JSON de la API.
+// Recibe la fila de la consulta de citas con las columnas del diagnóstico.
+// Devuelve el diagnóstico en el formato JSON de la API, o null si la cita aún no tiene uno.
 function serializarDiagnostico(fila) {
   if (!fila.id_diagnostico) return null;
   return {
@@ -59,7 +64,9 @@ function serializarDiagnostico(fila) {
   };
 }
 
-// Convierte el pago al JSON de la API.
+// Recibe la fila de la consulta de citas con las columnas del pago.
+// Regla: si hay reembolso asociado, el estado visible del pago refleja ese reembolso.
+// Devuelve el pago en formato JSON, o null si la cita no tiene pago registrado.
 function serializarPago(fila) {
   if (!fila.id_pago) return null;
   return {
@@ -74,7 +81,8 @@ function serializarPago(fila) {
   };
 }
 
-// Convierte una cita con sus datos relacionados al JSON de la API.
+// Recibe la fila de la consulta con cita, paciente, médico, pago y diagnóstico, más sus eventos.
+// Devuelve la cita completa como la consume el frontend (objetos anidados paciente, medico, pago, diagnostico).
 export function serializarCita(fila, eventos = []) {
   const medico = serializarMedico({
     id_medico: fila.id_medico,
@@ -125,7 +133,8 @@ export function serializarCita(fila, eventos = []) {
   };
 }
 
-// Carga los eventos de varias citas.
+// Recibe un ejecutor de consultas y una lista de ids de cita.
+// Devuelve un Map idCita -> eventos de la línea de tiempo, ordenados cronológicamente.
 async function cargarEventos(ejecutor, idsDeCitas) {
   if (!idsDeCitas.length) return new Map();
   const { rows } = await ejecutor.query(
@@ -142,7 +151,9 @@ async function cargarEventos(ejecutor, idsDeCitas) {
   return porCita;
 }
 
-// Indica si el usuario puede ver esa cita.
+// Recibe la cita serializada y el usuario autenticado.
+// Regla de visibilidad: el administrador ve todo, el paciente solo sus citas y el médico solo las suyas.
+// Devuelve true o false.
 export function puedeVerCita(cita, usuario) {
   if (usuario.rol === 'administrador') return true;
   if (usuario.rol === 'paciente') return cita.pacienteId === usuario.id;
@@ -150,7 +161,8 @@ export function puedeVerCita(cita, usuario) {
   return false;
 }
 
-// Devuelve la cita con paciente, médico, pago, diagnóstico y eventos.
+// Recibe un ejecutor (pool o cliente de transacción) y el id de la cita.
+// Devuelve la cita completa con eventos, o null si no existe.
 export async function obtenerCitaDetallada(ejecutor, citaId) {
   const { rows: [fila] } = await ejecutor.query(`${SQL_COLUMNAS} ${SQL_DESDE} where c.id_cita = $1`, [citaId]);
   if (!fila) return null;
@@ -158,7 +170,8 @@ export async function obtenerCitaDetallada(ejecutor, citaId) {
   return serializarCita(fila, eventos.get(citaId) ?? []);
 }
 
-// Devuelve la cita solo si el usuario tiene permiso.
+// Recibe el usuario autenticado y el id de la cita.
+// Regla: 404 si no existe y 403 si no le pertenece. Devuelve la cita detallada.
 export async function obtenerCitaVisible(usuario, citaId) {
   const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
   if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
@@ -166,14 +179,19 @@ export async function obtenerCitaVisible(usuario, citaId) {
   return cita;
 }
 
-// Lista la línea de tiempo de una cita.
+// Recibe el usuario y el id de la cita.
+// Devuelve { datos } con los eventos de la cita, tras comprobar que puede verla.
 export async function listarEventos(usuario, citaId) {
   const cita = await obtenerCitaVisible(usuario, citaId);
   return { datos: cita.eventos };
 }
 
-// Arma el SQL de filtros de GET /citas.
+// Recibe el usuario autenticado y los parámetros de consulta de GET /citas.
+// Regla: paciente y médico quedan limitados a sus propias citas; el resto de filtros
+// (médico, paciente, estado, activas, futuras, rango de fechas, atendibles) se validan y se suman.
+// Devuelve { condiciones, parametros } listos para armar el WHERE con parámetros numerados.
 function construirFiltros(usuario, consulta) {
+  // Se acumulan condiciones SQL con marcadores ? que luego se numeran como $1, $2...
   const condiciones = [];
   const parametros = [];
   const agregar = (sql, valor) => {
@@ -181,24 +199,29 @@ function construirFiltros(usuario, consulta) {
     condiciones.push(sql.replace('?', `$${parametros.length}`));
   };
 
+  // Restricción por rol: cada usuario solo consulta lo que le corresponde.
   if (usuario.rol === 'paciente') agregar('c.id_paciente = ?', usuario.id);
   if (usuario.rol === 'medico') agregar('c.id_medico = ?', usuario.id);
 
+  // Filtros opcionales por médico y paciente.
   const medicoId = v.entero(consulta.medicoId, { campo: 'medicoId', etiqueta: 'El médico', opcional: true });
   const pacienteId = v.entero(consulta.pacienteId, { campo: 'pacienteId', etiqueta: 'El paciente', opcional: true });
   if (medicoId && usuario.rol === 'administrador') agregar('c.id_medico = ?', medicoId);
   if (pacienteId && usuario.rol !== 'paciente') agregar('c.id_paciente = ?', pacienteId);
 
+  // Filtros por estado de la cita.
   const estado = v.opcionDeLista(consulta.estado, ESTADOS_VALIDOS, { campo: 'estado', etiqueta: 'El estado', opcional: true });
   if (estado) agregar('c.estado = ?', estado);
   if (v.booleanoDeConsulta(consulta.activas)) agregar('c.estado = any(?::text[])', ESTADOS_ACTIVOS);
   if (v.booleanoDeConsulta(consulta.futuras)) condiciones.push(`(h.fecha + h.hora_inicio) > ${SQL_AHORA_LIMA}`);
 
+  // Filtros por rango de fechas.
   const desde = v.fechaIso(consulta.desde, { campo: 'desde', etiqueta: 'La fecha inicial', opcional: true });
   const hasta = v.fechaIso(consulta.hasta, { campo: 'hasta', etiqueta: 'La fecha final', opcional: true });
   if (desde) agregar('h.fecha >= ?::date', desde);
   if (hasta) agregar('h.fecha <= ?::date', hasta);
 
+  // Citas por atender: confirmadas o reprogramadas, sin diagnóstico y con la fecha ya llegada.
   if (v.booleanoDeConsulta(consulta.atendibles)) {
     if (usuario.rol === 'paciente') throw errorDeValidacion('Solo el personal puede consultar las citas por atender.', 'atendibles');
     condiciones.push(`c.estado in ('Confirmada', 'Reprogramada') and d.id_diagnostico is null and h.fecha <= ${SQL_HOY_LIMA}`);
@@ -206,13 +229,16 @@ function construirFiltros(usuario, consulta) {
   return { condiciones, parametros };
 }
 
-// Lista las citas del usuario con filtros.
+// Recibe el usuario y la consulta (filtros, orden, límite y desplazamiento).
+// Devuelve { datos, total, limite, desplazamiento } con las citas de la página pedida.
 export async function listarCitas(usuario, consulta) {
+  // Validación de la paginación y armado del WHERE.
   const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 100, limiteMaximo: 200 });
   const { condiciones, parametros } = construirFiltros(usuario, consulta);
   const donde = condiciones.length ? `where ${condiciones.join(' and ')}` : '';
   const orden = consulta.orden === 'desc' ? 'desc' : 'asc';
 
+  // Consulta SQL: total de coincidencias y luego la página solicitada.
   const { rows: [conteo] } = await consultar(`select count(*)::int as total ${SQL_DESDE} ${donde}`, parametros);
   const { rows } = await consultar(
     `${SQL_COLUMNAS} ${SQL_DESDE} ${donde}
@@ -220,6 +246,7 @@ export async function listarCitas(usuario, consulta) {
       limit $${parametros.length + 1} offset $${parametros.length + 2}`,
     [...parametros, limite, desplazamiento],
   );
+  // Se cargan los eventos de todas las citas de la página en una sola consulta.
   const eventos = await cargarEventos(EJECUTOR_POOL, rows.map((fila) => fila.id_cita));
   return {
     datos: rows.map((fila) => serializarCita(fila, eventos.get(fila.id_cita) ?? [])),
@@ -229,10 +256,14 @@ export async function listarCitas(usuario, consulta) {
   };
 }
 
-// Lista médicos de la misma especialidad con el horario libre.
+// Recibe el id de una cita.
+// Regla: médicos activos, distintos del actual, con alguna especialidad en común y con libre el mismo día y hora.
+// Devuelve { datos } con cada médico y el id del horario equivalente.
 export async function listarMedicosCompatibles(citaId) {
+  // Se toma la cita para conocer su médico, fecha y hora.
   const cita = await obtenerCitaDetallada(EJECUTOR_POOL, citaId);
   if (!cita) throw noEncontrado('No existe una cita con ese código.', 'cita-inexistente');
+  // Consulta SQL: médicos compatibles con el mismo horario libre.
   const { rows } = await consultar(
     `select m.id_medico, m.nro_colegiatura, m.rne, m.titulo, m.tarifa, m.consultorio, u.nombres, u.apellidos, u.estado,
             ${especialidadesDe('m.id_medico')} as especialidades, hd.id_horario as horario_id
@@ -251,8 +282,11 @@ export async function listarMedicosCompatibles(citaId) {
   return { datos: rows.map((fila) => ({ ...serializarMedico(fila), horarioId: fila.horario_id })) };
 }
 
-// Lista los diagnósticos previos de un paciente.
+// Recibe el usuario, el id del paciente y la paginación.
+// Regla: el paciente solo ve su historial; el médico solo el de pacientes que ha atendido o tiene en agenda.
+// Devuelve { datos, limite, desplazamiento } con los diagnósticos del más reciente al más antiguo.
 export async function listarHistorialDelPaciente(usuario, pacienteId, consulta) {
+  // Control de acceso: el paciente solo ve su historial y el médico el de sus pacientes.
   if (usuario.rol === 'paciente' && usuario.id !== pacienteId) throw sinPermiso();
   if (usuario.rol === 'medico') {
     const { rows: [relacion] } = await consultar(
@@ -261,6 +295,7 @@ export async function listarHistorialDelPaciente(usuario, pacienteId, consulta) 
     );
     if (!relacion) throw sinPermiso('Solo puedes consultar el historial de tus pacientes.');
   }
+  // Consulta SQL del historial, del diagnóstico más reciente al más antiguo.
   const { limite, desplazamiento } = v.paginacion(consulta, { limitePorDefecto: 20, limiteMaximo: 100 });
   const { rows } = await consultar(
     `select d.id_diagnostico, d.id_cita, c.id_paciente, c.id_medico, h.fecha, d.descripcion, d.codigo_cie10,

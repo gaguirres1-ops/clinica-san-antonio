@@ -1,3 +1,7 @@
+// Punto de entrada de la API.
+// Lee la configuración, abre el pool de PostgreSQL, levanta Express en el puerto indicado y
+// cierra todo de forma ordenada al recibir SIGTERM (por ejemplo, cuando Render reinicia el servicio).
+
 import { crearApp } from './app.js';
 import { leerConfiguracion } from './config.js';
 import { cerrarPool, iniciarPool } from './db.js';

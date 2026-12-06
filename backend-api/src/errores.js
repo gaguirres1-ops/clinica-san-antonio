@@ -1,3 +1,7 @@
+// Errores de la API.
+// ErrorHttp lleva el estado HTTP, un código estable y un mensaje para el usuario; ErrorDeDominio
+// representa reglas de negocio incumplidas (422) y las funciones auxiliares crean 400, 401, 403, 404 y 409.
+
 export class ErrorHttp extends Error {
   constructor(estado, codigo, mensaje, extra = {}) {
     super(mensaje);

@@ -1,3 +1,6 @@
+// Rutas de acceso: inicio de sesión, perfil del usuario autenticado y registro de pacientes.
+// Solo definen endpoints y delegan la lógica a services/auth.js.
+
 import { Router } from 'express';
 import { manejar } from '../middleware/auth.js';
 import * as servicio from '../services/auth.js';

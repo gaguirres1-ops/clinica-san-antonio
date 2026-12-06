@@ -1,3 +1,7 @@
+// Componentes de interfaz reutilizables.
+// Íconos, insignias de estado, stepper, modales, confirmaciones, avisos (toast), filas de cita y
+// pantallas de carga y de error. Todo texto que viene de datos se escapa con escaparHtml.
+
 import { construirHash } from './navigation.js';
 import { formatearFecha, partesDeFecha } from './fechas.js';
 import { dibujarAvatarMedico } from './avatares.js';

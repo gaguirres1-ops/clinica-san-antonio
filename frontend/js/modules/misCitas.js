@@ -1,3 +1,6 @@
+// Módulo «Mis citas» (paciente).
+// Lista las citas del paciente por estado y lleva al detalle de cada una.
+
 import { codigoCita, esCitaActiva, puedeCancelarCita, puedeReprogramarCita, tienePagoPendiente } from '../core/dominio.js';
 import { solicitarCancelacion } from '../core/detalleCita.js';
 import { hoyISO, partesDeFecha } from '../core/fechas.js';

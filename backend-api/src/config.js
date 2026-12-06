@@ -1,3 +1,7 @@
+// Configuración de la API.
+// Lee las variables de entorno (.env), valida las obligatorias y las entrega como un objeto
+// único: puerto, conexión a la base, secreto del JWT, orígenes permitidos para CORS y registro habilitado.
+
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';

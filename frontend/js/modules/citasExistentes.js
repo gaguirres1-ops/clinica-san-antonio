@@ -1,3 +1,6 @@
+// Módulo «Detalles de citas existentes» (administrador).
+// Lista a los médicos con sus citas pendientes y permite abrir el detalle de cada una.
+
 import { codigoCita, esCitaFutura } from '../core/dominio.js';
 import { hoyISO, partesDeFecha } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';

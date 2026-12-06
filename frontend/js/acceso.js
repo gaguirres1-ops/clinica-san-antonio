@@ -1,3 +1,7 @@
+// Controlador de la pantalla login.html.
+// Dibuja el formulario de ingreso y el de registro de pacientes, valida los campos, muestra los errores
+// y redirige al portal. La lógica de sesión y validación vive en core/autenticacion.js.
+
 import { ErrorDeAcceso, iniciarSesion, recuperarSesion, registrarPaciente } from './core/autenticacion.js';
 import { leerToken } from './core/api.js';
 import { icono } from './core/ui.js';

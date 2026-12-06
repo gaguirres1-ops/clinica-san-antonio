@@ -1,3 +1,6 @@
+// Módulo «Reasignar médico» (administrador).
+// Cambia el médico de una cita por otro de la misma especialidad que tenga libre ese horario.
+
 import { esCitaActiva, esCitaFutura } from '../core/dominio.js';
 import { formatearFechaLarga } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
