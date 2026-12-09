@@ -27,7 +27,8 @@ const SQL_DESDE = `
   join usuario mu on mu.id_usuario = me.id_medico
   left join pago pg on pg.id_cita = c.id_cita
   left join solicitud_reembolso sr on sr.id_pago = pg.id_pago
-  left join diagnostico d on d.id_cita = c.id_cita`;
+  left join diagnostico d on d.id_cita = c.id_cita
+  left join receta_medica rm on rm.id_diagnostico = d.id_diagnostico`;
 
 const SQL_COLUMNAS = `
   select c.id_cita, c.id_paciente, c.id_medico, c.id_horario, c.motivo, c.fecha_registro, c.estado,
@@ -43,7 +44,11 @@ const SQL_COLUMNAS = `
          pg.id_pago, pg.metodo_pago, pg.monto, pg.fecha_pago, pg.estado as pago_estado, pg.codigo_transaccion,
          sr.estado as reembolso_estado,
          d.id_diagnostico, d.descripcion as diag_descripcion, d.codigo_cie10, d.tratamiento, d.indicaciones,
-         d.informacion_clinica, d.fecha_registro as diag_fecha`;
+         d.informacion_clinica, d.fecha_registro as diag_fecha,
+         rm.id_receta, rm.fecha_registro as receta_fecha, rm.observaciones as receta_observaciones,
+         (select coalesce(jsonb_agg(jsonb_build_object('medicamento', rd.medicamento, 'dosis', rd.dosis,
+           'via', rd.via, 'frecuencia', rd.frecuencia, 'duracion', rd.duracion) order by rd.orden), '[]'::jsonb)
+          from receta_detalle rd where rd.id_receta = rm.id_receta) as receta_medicamentos`;
 
 // Recibe la fila de la consulta de citas con las columnas del diagnóstico.
 // Devuelve el diagnóstico en el formato JSON de la API, o null si la cita aún no tiene uno.
@@ -129,6 +134,8 @@ export function serializarCita(fila, eventos = []) {
     medico,
     pago: serializarPago(fila),
     diagnostico: serializarDiagnostico(fila),
+    receta: fila.id_receta ? { id: fila.id_receta, fecha: fila.receta_fecha,
+      observaciones: fila.receta_observaciones, medicamentos: fila.receta_medicamentos } : null,
     eventos,
   };
 }
@@ -224,7 +231,7 @@ function construirFiltros(usuario, consulta) {
   // Citas por atender: confirmadas o reprogramadas, sin diagnóstico y con la fecha ya llegada.
   if (v.booleanoDeConsulta(consulta.atendibles)) {
     if (usuario.rol === 'paciente') throw errorDeValidacion('Solo el personal puede consultar las citas por atender.', 'atendibles');
-    condiciones.push(`c.estado in ('Confirmada', 'Reprogramada') and d.id_diagnostico is null and h.fecha <= ${SQL_HOY_LIMA}`);
+    condiciones.push(`c.estado in ('Confirmada', 'Reprogramada') and d.id_diagnostico is null and (h.fecha + h.hora_inicio) <= ${SQL_AHORA_LIMA} and pg.estado = 'Pagado'`);
   }
   return { condiciones, parametros };
 }

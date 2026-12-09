@@ -130,5 +130,7 @@ export function corresponderReembolso(cita) {
 export function puedeRegistrarDiagnostico(cita) {
   return [ESTADOS_CITA.CONFIRMADA, ESTADOS_CITA.REPROGRAMADA].includes(cita.estado)
     && !cita.diagnostico
-    && cita.fecha <= hoyISO();
+    && cita.pago?.estado === ESTADOS_PAGO.PAGADO
+    && Number.isFinite(Date.parse(`${cita.fecha}T${cita.hora}:00-05:00`))
+    && Date.parse(`${cita.fecha}T${cita.hora}:00-05:00`) <= Date.now();
 }

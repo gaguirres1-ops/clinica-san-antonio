@@ -16,6 +16,7 @@ import {
 } from './dominio.js';
 import { desdeISO, formatearFecha, formatearFechaLarga, formatearMomento } from './fechas.js';
 import { construirHash, puedeAcceder } from './navigation.js';
+import { renderizarReceta } from './receta.js';
 import { cancelarCita, listarHistorialDePaciente, obtenerCita } from './servicios.js';
 import {
   escaparHtml,
@@ -138,12 +139,14 @@ function renderizarAccion(cita, accion) {
 // Dibuja el panel de acciones permitidas para el rol.
 function renderizarAcciones(cita, rol) {
   const acciones = ACCIONES_DISPONIBLES.filter((accion) => (accion.roles ? accion.roles.includes(rol) : puedeAcceder(accion.ruta, rol)) && (accion.regla || accion.aplica(cita)));
-  if (!acciones.length) return '';
+  const seguimiento = rol === 'medico' && cita.estado === ESTADOS_CITA.ATENDIDA && cita.diagnostico;
+  if (!acciones.length && !seguimiento) return '';
   return `
     <section class="panel">
       <header class="panel__cabecera"><h2 class="panel__titulo">Acciones</h2></header>
       <div class="acciones-detalle">
         ${acciones.map((accion) => renderizarAccion(cita, accion)).join('')}
+        ${seguimiento ? `<a class="boton boton--primario boton--bloque" href="${construirHash('diagnostico', { cita: cita.id })}">Diagnóstico y receta</a>` : ''}
       </div>
     </section>`;
 }
@@ -281,7 +284,7 @@ function renderizarDetallePaciente(cita) {
     migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }],
   })}
     <div class="detalle-cita detalle-cita--solo-ficha">
-      <div class="detalle-cita__principal">${renderizarFicha(cita)}</div>
+      <div class="detalle-cita__principal">${renderizarFicha(cita)}${cita.diagnostico ? renderizarDiagnostico({ ...cita.diagnostico, observaciones: '—' }) : ''}${renderizarReceta(cita.receta)}</div>
     </div>`;
 }
 
@@ -322,6 +325,7 @@ function renderizarDetalle(cita, rol, historialPrevio) {
         ${avisoPago}
         ${rol === 'medico' ? renderizarInformacionDelPaciente(cita, historialPrevio) : ''}
         ${renderizarDiagnostico(cita.diagnostico)}
+        ${renderizarReceta(cita.receta)}
       </div>
       <aside class="detalle-cita__lateral">
         ${renderizarAcciones(cita, rol)}

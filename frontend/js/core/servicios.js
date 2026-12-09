@@ -152,3 +152,11 @@ export function marcarNotificacionLeida(id) {
 export function marcarNotificacionesLeidas() {
   return solicitar('POST', '/notificaciones/leer-todas');
 }
+
+
+export function enviarDiagnosticoPaciente(citaId) {
+  return solicitar('POST', `/citas/${citaId}/diagnostico/enviar`, { cuerpo: {} }).then(normalizarCita);
+}
+export function registrarRecetaMedica(citaId, datos) {
+  return solicitar('POST', `/citas/${citaId}/receta`, { cuerpo: datos }).then(normalizarCita);
+}
