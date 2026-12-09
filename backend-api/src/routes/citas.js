@@ -62,5 +62,11 @@ export function crearRutasDeCitas({ autenticar }) {
     res.status(201).json(await operaciones.registrarDiagnostico(req.usuario, v.idDeRuta(req.params.id), req.body));
   }));
 
+  router.post('/:id/diagnostico/enviar', exigirRol('medico'), manejar(async (req, res) => {
+    res.json(await operaciones.enviarDiagnosticoPaciente(req.usuario, v.idDeRuta(req.params.id)));
+  }));
+  router.post('/:id/receta', exigirRol('medico'), manejar(async (req, res) => {
+    res.status(201).json(await operaciones.registrarRecetaMedica(req.usuario, v.idDeRuta(req.params.id), req.body));
+  }));
   return router;
 }

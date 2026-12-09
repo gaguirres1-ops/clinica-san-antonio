@@ -23,6 +23,8 @@ import {
   renderizarVacio,
 } from '../core/ui.js';
 import { CATALOGO_CIE10 } from '../data/cie10.js';
+import { enviarDiagnosticoPaciente, registrarRecetaMedica } from '../core/servicios.js';
+import { formularioReceta, filaReceta, leerReceta, renderizarReceta } from '../core/receta.js';
 
 const ID_MODULO = 'diagnostico';
 const PASOS = ['Identificar cita', 'Diagnóstico', 'Confirmación'];
@@ -87,6 +89,9 @@ function validarBorrador(borrador) {
   } else if (filas.some((fila) => !fila.tratamiento)) {
     errores.tratamientos = 'Cada indicación debe tener su tratamiento.';
   }
+  if (borrador.diagnostico.length > 500 || borrador.codigoCie10.length > 10) errores.diagnostico = 'Diagnóstico máximo 500 caracteres y CIE-10 máximo 10.';
+  if (borrador.tratamientos.length > 20 || filas.map(f => f.tratamiento).join('; ').length > 500 || filas.filter(f => f.indicaciones).map(f => `${f.tratamiento}: ${f.indicaciones}`).join('. ').length > 500) errores.tratamientos = 'Máximo 20 tratamientos y 500 caracteres en cada texto consolidado.';
+  if (borrador.observaciones.length > 500) errores.observaciones = 'Máximo 500 caracteres.';
   return errores;
 }
 
@@ -132,7 +137,7 @@ function renderizarCampoDiagnostico(borrador, errores) {
     <div class="campo">
       <label class="campo__etiqueta" for="campo-diagnostico">Diagnóstico principal</label>
       <div class="autocompletar">
-        <input class="entrada" id="campo-diagnostico" name="diagnostico" type="text" autocomplete="off" role="combobox"
+        <input class="entrada" id="campo-diagnostico" name="diagnostico" type="text" maxlength="500" autocomplete="off" role="combobox"
           aria-autocomplete="list" aria-expanded="false" aria-controls="sugerenciasDiagnostico"
           placeholder="Escribe el diagnóstico o el código CIE-10" value="${escaparHtml(borrador.diagnostico)}"${errores.diagnostico ? ' aria-invalid="true"' : ''}>
         <input type="hidden" id="campo-codigoCie10" name="codigoCie10" value="${escaparHtml(borrador.codigoCie10)}">
@@ -147,8 +152,8 @@ function renderizarCampoDiagnostico(borrador, errores) {
 function renderizarFilaTratamiento(fila, indice, total) {
   return `
     <div class="tratamientos__fila" data-fila-tratamiento>
-      <input class="entrada" data-campo-tratamiento aria-label="Tratamiento ${indice + 1}" placeholder="Ej. Paracetamol 500 mg, reposo, hidratación" value="${escaparHtml(fila.tratamiento)}">
-      <input class="entrada" data-campo-indicaciones aria-label="Indicaciones del tratamiento ${indice + 1}" placeholder="Ej. 1 tableta cada 8 horas por 5 días" value="${escaparHtml(fila.indicaciones)}">
+      <input class="entrada" data-campo-tratamiento maxlength="500" aria-label="Tratamiento ${indice + 1}" placeholder="Ej. Paracetamol 500 mg, reposo, hidratación" value="${escaparHtml(fila.tratamiento)}">
+      <input class="entrada" data-campo-indicaciones maxlength="500" aria-label="Indicaciones del tratamiento ${indice + 1}" placeholder="Ej. 1 tableta cada 8 horas por 5 días" value="${escaparHtml(fila.indicaciones)}">
       <button class="boton-icono boton-icono--claro tratamientos__quitar" type="button" data-accion="quitar-tratamiento" data-indice="${indice}" aria-label="Quitar tratamiento ${indice + 1}"${total === 1 ? ' disabled' : ''}>${icono('cerrar')}</button>
     </div>`;
 }
@@ -160,7 +165,7 @@ function renderizarTratamientos(borrador, errores) {
       <legend class="campo__etiqueta">Tratamiento indicado</legend>
       <div class="tratamientos__cabecera"><span>Tratamiento</span><span>Indicaciones</span></div>
       ${borrador.tratamientos.map((fila, indice) => renderizarFilaTratamiento(fila, indice, borrador.tratamientos.length)).join('')}
-      <button class="boton boton--suave boton--pequeno" type="button" data-accion="agregar-tratamiento">${icono('mas')}Agregar tratamiento</button>
+      <button class="boton boton--suave boton--pequeno" type="button" data-accion="agregar-tratamiento" ${borrador.tratamientos.length >= 20 ? 'disabled' : ''}>${icono('mas')}Agregar tratamiento</button>
       ${errores.tratamientos ? `<p class="campo__error" role="alert">${escaparHtml(errores.tratamientos)}</p>` : ''}
     </fieldset>`;
 }
@@ -178,7 +183,8 @@ function renderizarPasoRegistro(estado) {
         ${renderizarTratamientos(borrador, errores)}
         <div class="campo">
           <label class="campo__etiqueta" for="campo-observaciones">Observaciones <span class="campo__opcional">(opcional)</span></label>
-          <textarea class="entrada" id="campo-observaciones" name="observaciones" rows="3">${escaparHtml(borrador.observaciones)}</textarea>
+          <textarea class="entrada" id="campo-observaciones" name="observaciones" maxlength="500" rows="3">${escaparHtml(borrador.observaciones)}</textarea>
+          ${errores.observaciones ? `<p class="campo__error" role="alert">${escaparHtml(errores.observaciones)}</p>` : ''}
         </div>
         <div class="acciones-paso">
           <a class="boton boton--secundario" href="${construirHash('detalle-cita', { id: cita.id })}">${icono('flechaIzquierda')}Volver al detalle de cita</a>
@@ -229,8 +235,9 @@ function renderizarResumenDelRegistro(borrador) {
 }
 
 // Dibuja la confirmación del diagnóstico registrado.
-function renderizarPasoConfirmacion({ resultado }) {
+function renderizarPasoConfirmacion({ resultado, recetaAbierta }) {
   const { registro, cita } = resultado;
+  const enviado = cita.eventos?.some(e => e.descripcion === 'Diagnóstico enviado al paciente.');
   return `
     <section class="panel exito-reserva">
       <span class="exito-reserva__anillo"><span>${icono('check')}</span></span>
@@ -241,11 +248,13 @@ function renderizarPasoConfirmacion({ resultado }) {
         <div class="ticket__fila">${icono('info')}<span>Estado</span><b>${insigniaEstado(ESTADOS_CITA.ATENDIDA)}</b></div>
       </div>
       <div class="exito-reserva__acciones">
-        <button class="boton boton--primario" type="button" data-accion="enviar-diagnostico">${icono('campana')}Enviar diagnóstico a paciente</button>
-        <button class="boton boton--secundario" type="button" data-accion="registrar-receta">${icono('documento')}Registrar receta médica</button>
-        <a class="boton boton--secundario" href="${construirHash('inicio')}">Volver al inicio</a>
+        <button class="boton boton--primario" type="button" data-accion="enviar-diagnostico" ${enviado ? 'disabled' : ''}>${icono('campana')}${enviado ? 'Diagnóstico enviado' : 'Enviar diagnóstico a paciente'}</button>
+        <button class="boton boton--secundario" type="button" data-accion="registrar-receta" ${cita.receta || recetaAbierta ? 'disabled' : ''}>${icono('documento')}${cita.receta ? 'Receta registrada' : 'Registrar receta médica'}</button>
+        <a class="boton boton--secundario" href="${construirHash('detalle-cita', { id: cita.id })}">Volver al detalle de cita</a>
       </div>
-    </section>`;
+    </section>
+    ${renderizarReceta(cita.receta)}
+    ${recetaAbierta && !cita.receta ? formularioReceta() : ''}`;
 }
 
 export default {
@@ -265,8 +274,10 @@ export default {
       borrador: crearBorradorInicial(),
       errores: {},
       resultado: null,
+      recetaAbierta: false,
       avisoSeleccion: '',
     };
+    let ocupado = false;
     const autocompletado = { sugerencias: [], activa: -1 };
 
     function renderizar() {
@@ -348,15 +359,18 @@ export default {
 
     // Valida el formulario, pide confirmación y envía POST /citas/:id/diagnostico.
     async function enviarDiagnostico() {
+      if (ocupado) return;
       estado.borrador = leerBorrador();
       estado.errores = validarBorrador(estado.borrador);
       const [primerError] = Object.keys(estado.errores);
       if (primerError) {
         renderizar();
-        contenedor.querySelector(primerError === 'diagnostico' ? '#campo-diagnostico' : '[data-campo-tratamiento]')?.focus();
+        contenedor.querySelector(primerError === 'diagnostico' ? '#campo-diagnostico' : primerError === 'observaciones' ? '#campo-observaciones' : '[data-campo-tratamiento]')?.focus();
         return;
       }
 
+      ocupado = true;
+      try {
       const confirmado = await confirmarAccion({
         titulo: 'Confirmar registro del diagnóstico',
         mensaje: 'Al confirmar, la cita pasará a estado Atendida y el paciente recibirá una notificación.',
@@ -364,33 +378,82 @@ export default {
         textoConfirmar: 'Confirmar registro',
         textoCancelar: 'Regresar',
       });
-      if (!confirmado) return;
-
-      try {
+      if (!confirmado || !montado) return;
+      const submit = contenedor.querySelector('#formularioDiagnostico button[type=submit]');
+      if (submit) submit.disabled = true;
         const cita = await registrarDiagnostico(estado.cita.id, estado.borrador);
+        if (!montado) return;
         estado.resultado = { registro: cita.diagnostico, cita };
         estado.paso = PASO_CONFIRMACION;
         renderizar();
         contenedor.querySelector('[data-titulo-paso]')?.focus();
         mostrarToast('Diagnóstico registrado correctamente.');
       } catch (error) {
-        mostrarToast(error.message, 'error');
-        navegar(ID_MODULO);
+        if (montado) mostrarToast(error.message, 'error');
+      } finally {
+        ocupado = false;
+        const submit = contenedor.querySelector('#formularioDiagnostico button[type=submit]');
+        if (montado && submit) submit.disabled = false;
       }
     }
-
-    const mensajesExternos = {
-      'enviar-diagnostico': 'Enviar diagnóstico a paciente pertenece a otro caso de uso, aún no integrado en este módulo.',
-      'registrar-receta': 'Registrar receta médica pertenece a otro caso de uso, aún no integrado en este módulo.',
-    };
+    async function accionPosterior(accion, form) {
+      if (ocupado || !estado.resultado) return;
+      ocupado = true;
+      const botones = [...contenedor.querySelectorAll('button:not(:disabled)')];
+      botones.forEach(b => b.disabled = true);
+      try {
+        let cita;
+        if (accion === 'enviar') {
+          const ok = await confirmarAccion({ titulo: 'Enviar diagnóstico', mensaje: 'Se enviará un aviso al portal del paciente.', textoConfirmar: 'Enviar', textoCancelar: 'Cancelar' });
+          if (!ok || !montado) return;
+          cita = await enviarDiagnosticoPaciente(estado.resultado.cita.id);
+          if (montado) mostrarToast('Diagnóstico enviado al paciente.');
+        } else {
+          const datos = leerReceta(form);
+          if (!datos.medicamentos.length || datos.medicamentos.some(m => Object.values(m).some(x => !x))) {
+            mostrarToast('Completa todos los datos de cada medicamento.', 'error'); return;
+          }
+          const ok = await confirmarAccion({ titulo: 'Guardar receta médica', mensaje: 'Confirma que los medicamentos y las indicaciones son correctos.', textoConfirmar: 'Guardar', textoCancelar: 'Regresar' });
+          if (!ok || !montado) return;
+          cita = await registrarRecetaMedica(estado.resultado.cita.id, datos);
+          estado.recetaAbierta = false;
+          if (montado) mostrarToast('Receta médica registrada.');
+        }
+        if (!montado) return;
+        estado.resultado = { registro: cita.diagnostico, cita };
+        // Mantener el borrador de receta si se envía el diagnóstico mientras se edita.
+        if (accion === 'enviar' && estado.recetaAbierta) {
+          const boton = contenedor.querySelector('[data-accion="enviar-diagnostico"]');
+          if (boton) { boton.textContent = 'Diagnóstico enviado'; botones.splice(botones.indexOf(boton), 1); }
+        } else renderizar();
+      } catch (error) {
+        if (montado) mostrarToast(error.message, 'error');
+      } finally {
+        ocupado = false;
+        if (montado) botones.forEach(b => b.disabled = false);
+      }
+    }
 
     contenedor.addEventListener('click', (evento) => {
       const opcion = evento.target.closest('.autocompletar__opcion');
       if (opcion) return;
       const boton = evento.target.closest('[data-accion]');
-      if (!boton || boton.disabled) return;
-      if (mensajesExternos[boton.dataset.accion]) mostrarToast(mensajesExternos[boton.dataset.accion], 'info');
+      if (!boton || boton.disabled || ocupado) return;
+      if (boton.dataset.accion === 'enviar-diagnostico') accionPosterior('enviar');
+      if (boton.dataset.accion === 'registrar-receta') { estado.recetaAbierta = true; renderizar(); contenedor.querySelector('#formularioReceta input')?.focus(); }
+      if (boton.dataset.accion === 'cerrar-receta') { estado.recetaAbierta = false; renderizar(); }
+      if (boton.dataset.accion === 'agregar-medicamento') {
+        const filas = contenedor.querySelector('[data-medicamentos]');
+        if (filas.children.length >= 20) mostrarToast('Máximo 20 medicamentos.', 'error');
+        else filas.insertAdjacentHTML('beforeend', filaReceta());
+      }
+      if (boton.dataset.accion === 'quitar-medicamento') {
+        const fila = boton.closest('[data-fila-receta]');
+        if (fila.parentElement.children.length > 1) fila.remove();
+        else mostrarToast('Debe quedar al menos un medicamento.', 'error');
+      }
       if (boton.dataset.accion === 'agregar-tratamiento') {
+        if (estado.borrador.tratamientos.length >= 20) return;
         modificarTratamientos((filas) => filas.push(crearTratamientoVacio()), '[data-campo-tratamiento]');
       }
       if (boton.dataset.accion === 'quitar-tratamiento') {
@@ -420,7 +483,8 @@ export default {
 
     contenedor.addEventListener('submit', (evento) => {
       evento.preventDefault();
-      enviarDiagnostico();
+      if (evento.target.id === 'formularioReceta') accionPosterior('receta', evento.target);
+      else if (evento.target.id === 'formularioDiagnostico') enviarDiagnostico();
     });
 
     // Carga la lista de citas por atender para elegir una.
@@ -440,6 +504,11 @@ export default {
       contenedor.innerHTML = renderizarCargando('Cargando la cita…');
       try {
         const cita = await obtenerCita(citaId);
+        if (cita.medicoId === usuario.id && cita.estado === ESTADOS_CITA.ATENDIDA && cita.diagnostico) {
+          Object.assign(estado, { paso: PASO_CONFIRMACION, resultado: { cita, registro: cita.diagnostico } });
+          if (montado) renderizar();
+          return;
+        }
         if (!esCitaAtendible(cita, usuario.id)) {
           cargarSeleccion('La cita elegida no está disponible para registrar un diagnóstico.');
           return;

@@ -86,6 +86,7 @@ async function bloquearCita(cliente, citaId) {
             (h.fecha <= ${SQL_HOY_LIMA}) as llego_la_fecha,
             (c.fecha_limite_pago is not null and c.fecha_limite_pago < now()) as plazo_vencido,
             exists (select 1 from pago p where p.id_cita = c.id_cita) as tiene_pago,
+            exists (select 1 from pago p where p.id_cita = c.id_cita and p.estado = 'Pagado') as pago_confirmado,
             exists (select 1 from diagnostico d where d.id_cita = c.id_cita) as tiene_diagnostico
        from cita c join horario h on h.id_horario = c.id_horario
       where c.id_cita = $1
@@ -589,7 +590,7 @@ function normalizarTratamientos(valor) {
 
 // Recibe el médico autenticado, el id de la cita y el cuerpo con diagnóstico, CIE-10, tratamientos y observaciones.
 // Reglas: solo el médico de la cita puede registrarlo, la cita debe estar Confirmada o Reprogramada,
-// sin diagnóstico previo y con la fecha ya llegada. Guarda en el historial clínico del paciente.
+// sin diagnóstico previo, con pago confirmado y desde la hora de inicio. Guarda en el historial clínico.
 // Devuelve la cita en estado Atendida.
 export async function registrarDiagnostico(usuario, citaId, cuerpo) {
   v.exigirObjeto(cuerpo);
@@ -611,7 +612,7 @@ export async function registrarDiagnostico(usuario, citaId, cuerpo) {
     // Solo el médico de la cita puede diagnosticar, y únicamente si ya llegó la fecha.
     const cita = await bloquearCita(cliente, citaId);
     if (cita.id_medico !== usuario.id) throw sinPermiso('Solo el médico de la cita puede registrar el diagnóstico.');
-    const atendible = ['Confirmada', 'Reprogramada'].includes(cita.estado) && !cita.tiene_diagnostico && cita.llego_la_fecha;
+    const atendible = ['Confirmada', 'Reprogramada'].includes(cita.estado) && !cita.tiene_diagnostico && !cita.futura && cita.pago_confirmado;
     if (!atendible) throw new ErrorDeDominio('La cita ya no está disponible para registrar un diagnóstico.', 'cita-no-atendible');
 
     await cliente.query(
@@ -640,6 +641,67 @@ export async function registrarDiagnostico(usuario, citaId, cuerpo) {
       titulo: 'Diagnóstico disponible',
       mensaje: `${medico} registró el diagnóstico de tu atención.`,
     });
+    return citaDetalladaEnTransaccion(cliente, citaId);
+  });
+}
+
+
+// La cita se bloquea también para serializar las acciones posteriores al diagnóstico.
+async function exigirAtencionRegistrada(cliente, usuario, citaId) {
+  const cita = await bloquearCita(cliente, citaId);
+  if (usuario.rol !== 'medico' || cita.id_medico !== usuario.id) {
+    throw sinPermiso('Solo el médico de la cita puede realizar esta operación.');
+  }
+  if (cita.estado !== 'Atendida' || !cita.tiene_diagnostico) {
+    throw conflicto('Primero registra el diagnóstico de esta cita.');
+  }
+  return cita;
+}
+const EVENTO_ENVIO_DIAGNOSTICO = 'Diagnóstico enviado al paciente.';
+export async function enviarDiagnosticoPaciente(usuario, citaId) {
+  return transaccion(async (cliente) => {
+    const cita = await exigirAtencionRegistrada(cliente, usuario, citaId);
+    const { rows } = await cliente.query(
+      'select 1 from cita_evento where id_cita = $1 and descripcion = $2',
+      [citaId, EVENTO_ENVIO_DIAGNOSTICO]);
+    if (!rows.length) {
+      await notificar(cliente, {
+        destinatarioRol: 'paciente', destinatarioId: cita.id_paciente, citaId,
+        titulo: 'Diagnóstico enviado',
+        mensaje: 'Tu médico compartió el diagnóstico. Consúltalo en el detalle de tu cita.'
+      });
+      await registrarEvento(cliente, citaId, EVENTO_ENVIO_DIAGNOSTICO, await nombreDeUsuario(cliente, usuario.id));
+    }
+    return citaDetalladaEnTransaccion(cliente, citaId);
+  });
+}
+
+export async function registrarRecetaMedica(usuario, citaId, cuerpo) {
+  v.exigirObjeto(cuerpo);
+  if (!Array.isArray(cuerpo.medicamentos) || cuerpo.medicamentos.length < 1 || cuerpo.medicamentos.length > 20) {
+    throw errorDeValidacion('Agrega entre 1 y 20 medicamentos.', 'medicamentos');
+  }
+  const campos = { medicamento: 150, dosis: 100, via: 80, frecuencia: 100, duracion: 100 };
+  const medicamentos = cuerpo.medicamentos.map((fila) => {
+    v.exigirObjeto(fila);
+    return Object.fromEntries(Object.entries(campos).map(([campo, maximo]) =>
+      [campo, v.texto(fila[campo], { campo, maximo })]));
+  });
+  const observaciones = v.texto(cuerpo.observaciones, { campo: 'observaciones', maximo: 500, opcional: true }) ?? '';
+  return transaccion(async (cliente) => {
+    const cita = await exigirAtencionRegistrada(cliente, usuario, citaId);
+    const { rows: [diagnostico] } = await cliente.query('select id_diagnostico from diagnostico where id_cita = $1', [citaId]);
+    const { rows: [receta] } = await cliente.query(
+      `insert into receta_medica (id_diagnostico, observaciones) values ($1, $2)
+       on conflict (id_diagnostico) do nothing returning id_receta`, [diagnostico.id_diagnostico, observaciones]);
+    if (!receta) throw conflicto('Esta cita ya tiene una receta médica registrada.');
+    for (const [i, m] of medicamentos.entries()) {
+      await cliente.query(`insert into receta_detalle (id_receta, orden, medicamento, dosis, via, frecuencia, duracion)
+        values ($1,$2,$3,$4,$5,$6,$7)`, [receta.id_receta, i+1, m.medicamento, m.dosis, m.via, m.frecuencia, m.duracion]);
+    }
+    await registrarEvento(cliente, citaId, 'Receta médica registrada.', await nombreDeUsuario(cliente, usuario.id));
+    await notificar(cliente, { destinatarioRol: 'paciente', destinatarioId: cita.id_paciente, citaId,
+      titulo: 'Receta médica disponible', mensaje: 'Consulta la receta médica en el detalle de tu cita.' });
     return citaDetalladaEnTransaccion(cliente, citaId);
   });
 }
