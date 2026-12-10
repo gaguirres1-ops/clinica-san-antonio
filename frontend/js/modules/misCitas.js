@@ -1,7 +1,8 @@
 // Módulo «Mis citas» (paciente).
 // Lista las citas del paciente por estado y lleva al detalle de cada una.
 
-import { codigoCita, esCitaActiva, tienePagoPendiente } from '../core/dominio.js';
+import { codigoCita, esCitaActiva, puedeCancelarCita, puedeReprogramarCita, tienePagoPendiente } from '../core/dominio.js';
+import { solicitarCancelacion } from '../core/detalleCita.js';
 import { hoyISO, partesDeFecha } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
 import { listarCitas } from '../core/servicios.js';
@@ -25,6 +26,22 @@ function renderizarAccionPagar(cita) {
   return `<a class="boton boton--primario boton--pequeno" href="${construirHash('pagar-cita', { cita: cita.id })}">${icono('dinero')}Pagar ${formatearMoneda(cita.pago.monto)}</a>`;
 }
 
+// Dibuja el botón de reprogramar (activo o no).
+function renderizarAccionReprogramar(cita) {
+  if (!puedeReprogramarCita(cita)) {
+    return `<button class="boton boton--secundario boton--pequeno" type="button" disabled>${icono('reprogramar')}Reprogramar cita</button>`;
+  }
+  return `<a class="boton boton--suave boton--pequeno" href="${construirHash('reprogramar-cita', { cita: cita.id })}">${icono('reprogramar')}Reprogramar cita</a>`;
+}
+
+// Dibuja el botón de cancelar (activo o no).
+function renderizarAccionCancelar(cita) {
+  if (!puedeCancelarCita(cita)) {
+    return `<button class="boton boton--secundario boton--pequeno" type="button" disabled>${icono('cancelar')}Cancelar cita</button>`;
+  }
+  return `<button class="boton boton--peligro-suave boton--pequeno" type="button" data-accion="cancelar-cita" data-cita="${escaparHtml(cita.id)}">${icono('cancelar')}Cancelar cita</button>`;
+}
+
 // Dibuja una cita del paciente con sus acciones.
 function renderizarFilaCita(cita, { conAcciones }) {
   const { dia, mes } = partesDeFecha(cita.fecha);
@@ -38,7 +55,7 @@ function renderizarFilaCita(cita, { conAcciones }) {
       ${insigniaEstado(cita.estado)}
       <span class="cita-pendiente__acciones">
         <a class="boton boton--secundario boton--pequeno" href="${construirHash('detalle-cita', { id: cita.id })}">${icono('documento')}Ver detalle</a>
-        ${conAcciones ? renderizarAccionPagar(cita) : ''}
+        ${conAcciones ? `${renderizarAccionPagar(cita)}${renderizarAccionReprogramar(cita)}${renderizarAccionCancelar(cita)}` : ''}
       </span>
     </li>`;
 }
@@ -80,6 +97,11 @@ export default {
   montar(contenedor) {
     let montado = true;
 
+    contenedor.addEventListener('click', async (evento) => {
+      const boton = evento.target.closest('[data-accion="cancelar-cita"]');
+      if (boton && await solicitarCancelacion(boton.dataset.cita) && montado) cargar();
+    });
+
     // Dibuja las citas pendientes agrupadas por médico y el historial.
     function renderizar(propias) {
       const hoy = hoyISO();
@@ -90,7 +112,7 @@ export default {
       contenedor.innerHTML = `
         ${renderizarEncabezado({
     titulo: 'Mis citas',
-    descripcion: 'Consulta tus citas pendientes con cada médico y paga las que correspondan. Abre el detalle de una cita para reprogramarla o cancelarla.',
+    descripcion: 'Consulta tus citas pendientes con cada médico. Desde aquí puedes ver el detalle, reprogramar o cancelar una cita.',
   })}
         <div class="citas-existentes">
           ${grupos.size
@@ -118,6 +140,9 @@ export default {
     cargar();
     return () => {
       montado = false;
+    };
+  },
+};
     };
   },
 };
