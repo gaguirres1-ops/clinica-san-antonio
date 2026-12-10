@@ -21,7 +21,7 @@ const ID_MODULO = 'mis-citas';
 
 // Dibuja el botón de pagar una cita pendiente.
 function renderizarAccionPagar(cita) {
-  if (!tienePagoPendiente(cita)) return '';
+  if (!puedePagarCita(cita)) return '';
   return `<a class="boton boton--primario boton--pequeno" href="${construirHash('pagar-cita', { cita: cita.id })}">${icono('dinero')}Pagar ${formatearMoneda(cita.pago.monto)}</a>`;
 }
 
