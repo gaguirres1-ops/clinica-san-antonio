@@ -84,7 +84,7 @@ async function bloquearCita(cliente, citaId) {
             ((h.fecha + h.hora_inicio) > ${SQL_AHORA_LIMA}) as futura,
             (${SQL_INICIO_UTC} - now() > interval '24 hours') as faltan_mas_de_24h,
             (h.fecha <= ${SQL_HOY_LIMA}) as llego_la_fecha,
-            (c.fecha_limite_pago is not null and c.fecha_limite_pago < now()) as plazo_vencido,
+            (c.fecha_limite_pago is not null and c.fecha_limite_pago <= now()) as plazo_vencido,
             exists (select 1 from pago p where p.id_cita = c.id_cita) as tiene_pago,
             exists (select 1 from pago p where p.id_cita = c.id_cita and p.estado = 'Pagado') as pago_confirmado,
             exists (select 1 from diagnostico d where d.id_cita = c.id_cita) as tiene_diagnostico
@@ -103,7 +103,9 @@ async function bloquearCita(cliente, citaId) {
 async function bloquearHorarios(cliente, ids) {
   const { rows } = await cliente.query(
     `select h.id_horario, h.fecha, h.hora_inicio, to_char(h.hora_inicio, 'HH24:MI') as hora, h.estado,
-            ((h.fecha + h.hora_inicio) > ${SQL_AHORA_LIMA}) as futuro, a.id_medico
+            ((h.fecha + h.hora_inicio) > ${SQL_AHORA_LIMA}) as futuro,
+            (${SQL_INICIO_UTC} - now() > interval '24 hours') as admite_plazo_pago,
+            a.id_medico
        from horario h join agenda_medica a on a.id_agenda = h.id_agenda
       where h.id_horario = any($1::int[])
       order by h.id_horario
@@ -176,6 +178,13 @@ export async function reservarCita(usuario, cuerpo) {
       throw conflicto('El horario que elegiste acaba de ser reservado por otro paciente. Elige otro horario.', 'horario-no-disponible');
     }
 
+    if (!horario.admite_plazo_pago) {
+      throw new ErrorDeDominio(
+       'Debes reservar la cita con más de 24 horas de anticipación.',
+        'plazo-insuficiente'
+       );
+    }
+
     // El médico dueño del horario debe seguir activo.
     const medico = await datosDeMedico(cliente, horario.id_medico);
     if (!medico || medico.estado !== 'activo') {
@@ -196,14 +205,14 @@ export async function reservarCita(usuario, cuerpo) {
       );
     }
 
-    // Inserción de la cita; el plazo de pago se calcula entre 30 minutos y 24 horas según la cercanía de la consulta.
+    // Inserción de la cita; el plazo de pago vence 24 horas antes de la atención.
     const { rows: [cita] } = await cliente.query(
       `insert into cita (id_paciente, id_medico, id_horario, motivo, estado, fecha_limite_pago)
        values ($1, $2, $3, $4, $5,
-               case when $6::boolean then null
-                    else greatest(now() + interval '30 minutes',
-                                  least(now() + interval '24 hours',
-                                        (($7::date + $8::time) at time zone 'America/Lima') - interval '60 minutes')) end)
+                case when $6::boolean then null
+                      else (($7::date + $8::time) at time zone 'America/Lima')
+                          - interval '24 hours'
+                        end)
        returning id_cita, fecha_limite_pago`,
       [usuario.id, horario.id_medico, horarioId, motivo, pagarAhora ? 'Confirmada' : 'Pendiente de pago',
         pagarAhora, horario.fecha, horario.hora],
@@ -271,8 +280,11 @@ export async function pagarCita(usuario, citaId, cuerpo) {
     if (!admitePago || cita.tiene_pago) {
       throw new ErrorDeDominio('Esta cita ya no tiene un pago pendiente.', 'sin-pago-pendiente');
     }
-    if (cita.plazo_vencido) {
-      throw new ErrorDeDominio('El plazo de pago de esta cita venció. Reserva un nuevo horario.', 'plazo-de-pago-vencido');
+    if (!cita.futura || cita.plazo_vencido) {
+      throw new ErrorDeDominio(
+      'El plazo de pago de esta cita venció. Reserva un nuevo horario.',
+        'plazo-de-pago-vencido'
+      );
     }
 
     // Registro del pago con su código de transacción y confirmación de la cita.
@@ -404,9 +416,17 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
     // Se bloquea la cita y se valida que pueda reprogramarse (una sola vez).
     const cita = await bloquearCita(cliente, citaId);
     exigirPaciente(cita, usuario);
-    if (!cita.activa || !cita.futura || cita.reprogramada) {
-      throw new ErrorDeDominio('La cita ya no puede reprogramarse.', 'reprogramacion-no-permitida');
-    }
+    if (
+      !cita.activa ||
+      !cita.futura ||
+      cita.reprogramada ||
+      (!cita.tiene_pago && cita.plazo_vencido)
+      ) {
+        throw new ErrorDeDominio(
+          'La cita ya no puede reprogramarse.',
+          'reprogramacion-no-permitida'
+          );
+      }
 
     // Bloqueo del horario actual y del nuevo; el nuevo debe ser de la misma especialidad y de fecha posterior.
     const horarios = await bloquearHorarios(cliente, [cita.id_horario, horarioId]);
@@ -418,6 +438,13 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
     }
     if (nuevo.estado !== 'disponible' || !nuevo.futuro) {
       throw conflicto('Este horario acaba de ser ocupado. Selecciona otra opción para continuar.', 'horario-no-disponible');
+    }
+
+    if (!cita.tiene_pago && !nuevo.admite_plazo_pago) {
+      throw new ErrorDeDominio(
+      'El nuevo horario debe permitir pagar con más de 24 horas de anticipación.',
+      'plazo-insuficiente'
+      );
     }
 
     // El médico del nuevo horario debe estar activo.
@@ -446,8 +473,8 @@ export async function reprogramarCita(usuario, citaId, cuerpo) {
       `update cita
           set id_medico = $2, id_horario = $3, estado = 'Reprogramada', reprogramada = true,
               fecha_limite_pago = case when exists (select 1 from pago p where p.id_cita = cita.id_cita) then null
-                else greatest(now() + interval '30 minutes',
-                              (($4::date + $5::time) at time zone 'America/Lima') - interval '24 hours') end
+                else (($4::date + $5::time) at time zone 'America/Lima')
+                      - interval '24 hours' end
         where id_cita = $1`,
       [citaId, nuevo.id_medico, horarioId, nuevo.fecha, nuevo.hora],
     );

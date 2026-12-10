@@ -100,6 +100,21 @@ export function tienePagoPendiente(cita) {
   return cita.pago?.estado === ESTADOS_PAGO.PENDIENTE;
 }
 
+export function puedePagarCita(cita) {
+  const limite = Date.parse(
+    cita.pago?.fechaLimite ?? cita.fechaLimitePago
+  );
+
+  return [
+    ESTADOS_CITA.PENDIENTE_PAGO,
+    ESTADOS_CITA.REPROGRAMADA
+  ].includes(cita.estado)
+    && esCitaFutura(cita)
+    && tienePagoPendiente(cita)
+    && Number.isFinite(limite)
+    && Date.now() < limite;
+}
+
 // Lista las reglas que debe cumplir una cita para poder reprogramarse.
 export function validarReprogramacion(cita) {
   const usadas = cita.reprogramaciones ?? (cita.estado === ESTADOS_CITA.REPROGRAMADA ? MAXIMO_REPROGRAMACIONES : 0);
