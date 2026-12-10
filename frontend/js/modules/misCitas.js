@@ -90,7 +90,7 @@ function renderizarHistorial(citas) {
 
 export default {
   id: ID_MODULO,
-  titulo: 'Detalle de cita',
+  titulo: 'Mis citas',
   icono: 'documento',
   roles: ['paciente'],
   seccion: 'Citas',
@@ -111,7 +111,7 @@ export default {
 
       contenedor.innerHTML = `
         ${renderizarEncabezado({
-    titulo: 'Detalle de cita',
+    titulo: 'Mis citas',
     descripcion: 'Consulta tus citas pendientes con cada médico. Desde aquí puedes ver el detalle, reprogramar o cancelar una cita.',
   })}
         <div class="citas-existentes">
