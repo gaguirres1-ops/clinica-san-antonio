@@ -311,7 +311,7 @@ function renderizarDetallePaciente(cita) {
         formatearMomento(cita.creadaEn)
       }`,
       migas: [{
-        texto: 'Detalle de cita',
+        texto: 'Mis citas',
         href: construirHash('mis-citas')
       }],
     })}

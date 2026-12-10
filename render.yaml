@@ -18,4 +18,4 @@ services:
       - key: CORS_ORIGIN
         sync: false
       - key: REGISTRO_HABILITADO
-        value: "false"
+        value: "true"
