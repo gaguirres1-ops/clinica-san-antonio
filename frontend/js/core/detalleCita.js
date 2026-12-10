@@ -281,18 +281,10 @@ function renderizarDetallePaciente(cita) {
     ${renderizarEncabezado({
     titulo: `Cita ${codigoCita(cita.id)}`,
     descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}`,
-    migas: [{ texto: 'Mis citas', href: construirHash('mis-citas') }],
+    migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }],
   })}
-    <div class="detalle-cita">
-      <div class="detalle-cita__principal">
-        ${renderizarFicha(cita)}
-        ${renderizarAvisoDeCancelacion(cita)}
-        ${cita.diagnostico ? renderizarDiagnostico({ ...cita.diagnostico, observaciones: '—' }) : ''}
-        ${renderizarReceta(cita.receta)}
-      </div>
-      <aside class="detalle-cita__lateral">
-        ${renderizarAcciones(cita, 'paciente')}
-      </aside>
+    <div class="detalle-cita detalle-cita--solo-ficha">
+      <div class="detalle-cita__principal">${renderizarFicha(cita)}${cita.diagnostico ? renderizarDiagnostico({ ...cita.diagnostico, observaciones: '—' }) : ''}${renderizarReceta(cita.receta)}</div>
     </div>`;
 }
 
@@ -400,6 +392,8 @@ export default {
     return () => {
       montado = false;
     };
+  },
+};
   },
 };
 };
