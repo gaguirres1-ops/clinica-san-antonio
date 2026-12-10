@@ -1,7 +1,7 @@
 // Módulo «Mis citas» (paciente).
 // Lista las citas del paciente por estado y lleva al detalle de cada una.
 
-import { codigoCita, esCitaActiva, tienePagoPendiente } from '../core/dominio.js';
+import { codigoCita, esCitaActiva, puedePagarCita } from '../core/dominio.js';
 import { hoyISO, partesDeFecha } from '../core/fechas.js';
 import { construirHash } from '../core/navigation.js';
 import { listarCitas } from '../core/servicios.js';
@@ -21,7 +21,7 @@ const ID_MODULO = 'mis-citas';
 
 // Dibuja el botón de pagar una cita pendiente.
 function renderizarAccionPagar(cita) {
-  if (!tienePagoPendiente(cita)) return '';
+  if (!puedePagarCita(cita)) return '';
   return `<a class="boton boton--primario boton--pequeno" href="${construirHash('pagar-cita', { cita: cita.id })}">${icono('dinero')}Pagar ${formatearMoneda(cita.pago.monto)}</a>`;
 }
 

@@ -42,7 +42,7 @@ const PASOS = ['Médico', 'Fecha y horario', 'Pago', 'Confirmación'];
 const TITULOS_DE_PASO = ['Selecciona un médico', 'Selecciona fecha y horario', 'Realiza el pago'];
 const SUBTITULOS_DE_PASO = [
   'Busca por nombre o filtra por especialidad y elige con quién deseas atenderte.',
-  'Elige un día con horarios libres, el horario de tu preferencia y cuéntanos el motivo de la consulta.',
+  'Selecciona un horario disponible con más de 24 horas de anticipación e indica el motivo de tu consulta.',
   'Elige un método de pago. Si prefieres, puedes pagar después, dentro del plazo.',
 ];
 const PASO_MEDICO = 0;
@@ -311,8 +311,8 @@ function renderizarPasoPago(estado) {
     <p class="pago-seguro">${icono('candado')}Pago protegido. Solo guardamos el identificador de la transacción.</p>
     ${renderizarAviso({
     tipo: 'info',
-    titulo: `Si pagas después tendrás hasta ${HORAS_LIMITE_PAGO} horas`,
-    mensaje: 'La cita quedará pendiente de pago y el horario bloqueado a tu nombre hasta el plazo.',
+    titulo: `Paga hasta ${HORAS_LIMITE_PAGO} horas antes de tu cita`,
+    mensaje: 'Si no realizas el pago dentro del plazo establecido, tu cita será cancelada automáticamente y el horario será liberado.',
   })}`;
 }
 
@@ -493,7 +493,15 @@ export default {
       // Consulta de la agenda del médico a la API.
       estado.cargandoHorarios = true;
       try {
-        estado.horarios = await listarHorarios(medicoId);
+        estado.horarios = (await listarHorarios(medicoId))
+          .filter((horario) => {
+            const inicio = new Date(
+              `${horario.fecha}T${horario.hora}:00-05:00`
+            ).getTime();
+
+          return inicio - Date.now() >
+          HORAS_LIMITE_PAGO * 60 * 60 * 1000;
+        });
       } catch (error) {
         estado.horarios = [];
         estado.error = error.message;

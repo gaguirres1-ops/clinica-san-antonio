@@ -1,7 +1,7 @@
 // Módulo «Pagar cita» (paciente).
 // Pago simulado de una cita pendiente con tarjeta, Yape o Plin dentro del plazo permitido.
 
-import { codigoCita, tienePagoPendiente } from '../core/dominio.js';
+import { codigoCita, puedePagarCita } from '../core/dominio.js';
 import { formatearFechaLarga, formatearMomento } from '../core/fechas.js';
 import { construirHash, navegar } from '../core/navigation.js';
 import { obtenerCita, pagarCita } from '../core/servicios.js';
@@ -75,7 +75,7 @@ function renderizarResumen(cita) {
     </section>`;
 }
 
-// Muestra que la cita no tiene un pago pendiente.
+// Muestra que la cita no tiene un pago pendiente vigente.
 function renderizarNoDisponible(mensaje) {
   return `
     ${renderizarEncabezado({ titulo: 'Pagar cita', migas: [{ texto: 'Detalle de cita', href: construirHash('mis-citas') }] })}
@@ -102,7 +102,7 @@ export default {
     // Dibuja el formulario de pago o el aviso de que no hay pago pendiente.
     function renderizar() {
       const { cita } = estado;
-      if (!tienePagoPendiente(cita)) {
+      if (!puedePagarCita(cita)) {
         contenedor.innerHTML = renderizarNoDisponible(`La cita ${codigoCita(cita.id)} no tiene un pago pendiente.`);
         return;
       }

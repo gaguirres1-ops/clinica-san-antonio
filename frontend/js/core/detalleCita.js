@@ -17,6 +17,7 @@ import {
 import { desdeISO, formatearFecha, formatearFechaLarga, formatearMomento } from './fechas.js';
 import { construirHash, puedeAcceder } from './navigation.js';
 import { renderizarReceta } from './receta.js';
+import { puedePagarCita } from './dominio.js';
 import { cancelarCita, listarHistorialDePaciente, obtenerCita } from './servicios.js';
 import {
   escaparHtml,
@@ -52,6 +53,14 @@ const ACCIONES_DISPONIBLES = [
     accion: 'cancelar-cita', roles: ['paciente', 'administrador'], texto: 'Cancelar cita', iconoAccion: 'cancelar', variante: 'peligro-suave',
     aplica: puedeCancelarCita,
     regla: 'Cancelación: disponible antes de la atención. El reembolso depende del pago y de las 24 horas previas.',
+  },
+  {
+    ruta: 'pagar-cita',
+    roles: ['paciente'],
+    texto: 'Realizar pago',
+    iconoAccion: 'dinero',
+    variante: 'primario',
+    aplica: puedePagarCita,
   },
 ];
 
@@ -276,25 +285,79 @@ function renderizarFicha(cita) {
 }
 
 // Arma la vista simplificada del detalle para el paciente.
+
 function renderizarDetallePaciente(cita) {
+  const pendiente = tienePagoPendiente(cita);
+  const habilitado = puedePagarCita(cita);
+
+  const avisoPago = pendiente
+    ? renderizarAviso({
+        tipo: habilitado ? 'alerta' : 'peligro',
+        titulo: habilitado
+          ? 'Pago pendiente'
+          : 'Pago no disponible',
+        mensaje: habilitado
+          ? `Completa el pago antes del ${
+              formatearMomento(cita.pago.fechaLimite)
+            } para confirmar tu cita.`
+          : 'La cita ya no cumple las condiciones para realizar el pago.',
+      })
+    : '';
+
   return `
     ${renderizarEncabezado({
-    titulo: `Cita ${codigoCita(cita.id)}`,
-    descripcion: `Registrada el ${formatearMomento(cita.creadaEn)}`,
-    migas: [{ texto: 'Mis citas', href: construirHash('mis-citas') }],
-  })}
+      titulo: `Cita ${codigoCita(cita.id)}`,
+      descripcion: `Registrada el ${
+        formatearMomento(cita.creadaEn)
+      }`,
+      migas: [{
+        texto: 'Mis citas',
+        href: construirHash('mis-citas')
+      }],
+    })}
+
     <div class="detalle-cita">
+
       <div class="detalle-cita__principal">
         ${renderizarFicha(cita)}
         ${renderizarAvisoDeCancelacion(cita)}
-        ${cita.diagnostico ? renderizarDiagnostico({ ...cita.diagnostico, observaciones: '—' }) : ''}
+        ${avisoPago}
+
+        ${cita.diagnostico
+          ? renderizarDiagnostico({
+              ...cita.diagnostico,
+              observaciones: '—'
+            })
+          : ''}
+
         ${renderizarReceta(cita.receta)}
       </div>
+
       <aside class="detalle-cita__lateral">
+
         ${renderizarAcciones(cita, 'paciente')}
+
+        <section class="panel">
+          <header class="panel__cabecera">
+            <h2 class="panel__titulo">Pago</h2>
+          </header>
+          ${renderizarPago(cita.pago)}
+        </section>
+
+        <section class="panel">
+          <header class="panel__cabecera">
+            <h2 class="panel__titulo">
+              Historial de la cita
+            </h2>
+          </header>
+          ${renderizarLineaDeTiempo(cita.eventos ?? [])}
+        </section>
+
       </aside>
+
     </div>`;
 }
+
 
 // Arma la vista completa del detalle para médico y administrador.
 function renderizarDetalle(cita, rol, historialPrevio) {
